@@ -1,18 +1,20 @@
-"""MaxCoder training + inference service (~7M-parameter nanoGPT, UTF-8 byte tokenizer: Arabic + English + code).
+"""MaxCoder service: a family of small models (5M-20M parameters, UTF-8 byte tokenizer: Arabic + English + code)
+plus the chat-mode agent team.
 
 Started and supervised by the MAXMIND server (src/services/trainer.js). It listens on 127.0.0.1 only and
 every request must carry the X-MaxCoder-Token header that MAXMIND generated for this process.
 
-Light by default: the process runs at below-normal priority and uses only a quarter of the CPU cores
-(MAXCODER_THREADS or the "threads" setting). Heavy training is meant to run on GitHub Actions
-(.github/workflows/maxcoder-train.yml); this app can then download the result ("pull").
+Light by design: below-normal priority, a quarter of the CPU cores, and MAXMIND stops this process when idle.
+Heavy training runs on GitHub Actions (.github/workflows/maxcoder-train.yml, one job per model); the app downloads
+the trained models ("pull") and runs them locally only when asked (a 20M model answers in well under a second).
 
-Terminal training (no server):  python trainer/service.py --train [--resume] [max_iters=5000 threads=4 max_minutes=300]
+Terminal training (no server):  python trainer/service.py --train [--resume] model=maxmind-10m [max_minutes=300 ...]
+List the family:                python trainer/service.py --list
 
 Env: MAXCODER_PORT (5055), MAXCODER_TOKEN (required for the server), MAXCODER_HOME (this folder),
-     MAXCODER_THREADS (cores/4), MAXCODER_REPO (GitHub "owner/repo" whose release holds the cloud-trained model)
+     MAXCODER_THREADS (cores/4), MAXCODER_REPO (GitHub "owner/repo" whose release holds the cloud-trained models)
 """
-import json, math, os, re, sys, threading, time, urllib.request
+import json, math, os, re, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -26,8 +28,6 @@ import web_learn  # noqa: E402
 import chat_mode  # noqa: E402
 
 HOME = os.environ.get("MAXCODER_HOME", HERE)
-DATA = os.path.join(HOME, "data", "corpus")
-CKPT = os.path.join(HOME, "out", "ckpt.pt")
 TOKEN = os.environ.get("MAXCODER_TOKEN", "")
 PORT = int(os.environ.get("MAXCODER_PORT", "5055"))
 REPO = os.environ.get("MAXCODER_REPO", "ym7999150-sudo/maxmind-ai")
@@ -38,7 +38,18 @@ LIGHT_THREADS = max(1, int(os.environ.get("MAXCODER_THREADS") or CORES // 4))
 TOKENIZER = "utf8-bytes"
 VOCAB = 256
 
-MODEL_ID = "maxcoder-7m"
+# The model family. Every model uses the same tokenizer; they differ in size and in what they are trained on.
+FAMILY = {
+    "maxcoder-5m-code": dict(title="MaxCoder 5M · Code", kind="code", n_layer=4, n_head=5, n_embd=320),
+    "maxarabic-5m": dict(title="MaxArabic 5M · Arabic/English text", kind="text", n_layer=4, n_head=5, n_embd=320),
+    "maxcoder-7m": dict(title="MaxCoder 7M · Code + Arabic", kind="mixed", n_layer=6, n_head=5, n_embd=320),
+    "maxmind-10m": dict(title="MaxMind 10M · Code + Arabic", kind="mixed", n_layer=6, n_head=6, n_embd=384),
+    "maxmind-20m": dict(title="MaxMind 20M · Code + Arabic (largest)", kind="mixed", n_layer=8, n_head=7, n_embd=448),
+}
+DEFAULT_MODEL = "maxcoder-7m"
+CODE_PREFERENCE = ["maxmind-20m", "maxmind-10m", "maxcoder-7m", "maxcoder-5m-code"]
+ARCH = ("n_layer", "n_head", "n_embd")
+
 DEFAULTS = dict(n_layer=6, n_head=5, n_embd=320, block_size=256, dropout=0.1, batch_size=16, max_iters=3000,
                 learning_rate=1e-3, min_lr=1e-4, warmup_iters=100, eval_interval=100, eval_iters=10, weight_decay=0.1,
                 threads=LIGHT_THREADS, max_minutes=0.0)
@@ -48,8 +59,9 @@ LIMITS = dict(n_layer=(1, 24), n_head=(1, 16), n_embd=(16, 1024), block_size=(16
               threads=(1, CORES), max_minutes=(0, 100_000))
 
 lock = threading.Lock()
-S = dict(running=False, stop=False, phase="idle", iter=0, cfg=None, params=0, history=[], log=[], tok_per_s=0,
-         last_loss=None, started=None, model=None, busy=None)
+S = dict(running=False, stop=False, phase="idle", model_id=None, iter=0, cfg=None, params=0, history=[], log=[],
+         tok_per_s=0, last_loss=None, started=None, model=None, busy=None)
+LOADED = {}  # model_id -> dict(mtime, model, cfg, iter, history, saved_at, corpus)
 
 
 def log(msg):
@@ -57,7 +69,7 @@ def log(msg):
 
 
 def be_nice():
-    """Lower this process's priority so MAXCODER never slows the user's machine down."""
+    """Lower this process's priority so MaxCoder never slows the user's machine down."""
     try:
         if os.name == "nt":
             import ctypes
@@ -69,22 +81,25 @@ def be_nice():
     torch.set_num_threads(LIGHT_THREADS)
 
 
-def corpus_info():
-    p = os.path.join(DATA, "info.json")
+def ckpt_path(mid):
+    return os.path.join(HOME, "out", "ckpt.pt" if mid == DEFAULT_MODEL else f"{mid}.pt")
+
+
+def asset_name(mid):
+    return "ckpt.pt" if mid == DEFAULT_MODEL else f"{mid}.pt"
+
+
+def est_params(cfg):
+    return 12 * cfg["n_layer"] * cfg["n_embd"] ** 2 + VOCAB * cfg["n_embd"] + 2 * cfg["n_layer"] * cfg["n_embd"]
+
+
+def corpus_info(kind):
+    p = os.path.join(prepare_data.corpus_dir(HOME, kind), "info.json")
     return json.load(open(p)) if os.path.exists(p) else None
 
 
-def prepare_corpus():
-    S["phase"] = "preparing_data"
-    log("Building the corpus: Python code + web knowledge (Arabic/English)...")
-    info = prepare_data.build(HOME)
-    log(f"Corpus ready: {info['code_files']} code files, {info['web_docs']} web documents, "
-        f"{info['train_tokens'] + info['val_tokens']:,} bytes")
-    return info
-
-
 def get_batch(split, cfg):
-    d = np.memmap(os.path.join(DATA, f"{split}.bin"), dtype=np.uint16, mode="r")
+    d = np.memmap(os.path.join(prepare_data.corpus_dir(HOME, cfg["kind"]), f"{split}.bin"), dtype=np.uint16, mode="r")
     ix = torch.randint(len(d) - cfg["block_size"] - 1, (cfg["batch_size"],))
     x = torch.stack([torch.from_numpy(d[i:i + cfg["block_size"]].astype(np.int64)) for i in ix])
     y = torch.stack([torch.from_numpy(d[i + 1:i + 1 + cfg["block_size"]].astype(np.int64)) for i in ix])
@@ -113,50 +128,78 @@ def lr_at(it, cfg):
 
 
 def save(model, opt, cfg, it):
-    os.makedirs(os.path.dirname(CKPT), exist_ok=True)
-    tmp = CKPT + ".tmp"
+    p = ckpt_path(cfg["model"])
+    os.makedirs(os.path.dirname(p), exist_ok=True)
     torch.save(dict(model=model.state_dict(), optimizer=opt.state_dict(), cfg=cfg, iter=it, history=S["history"],
-                    tokenizer=TOKENIZER, corpus=corpus_info(), saved_at=time.time()), tmp)
-    os.replace(tmp, CKPT)
+                    tokenizer=TOKENIZER, model_id=cfg["model"], corpus=corpus_info(cfg["kind"]), saved_at=time.time()), p + ".tmp")
+    os.replace(p + ".tmp", p)
 
 
-def load_ckpt():
-    """Load the checkpoint; set aside an incompatible one from the old character-level version."""
-    if not os.path.exists(CKPT):
+def load_ckpt(mid):
+    """Load a model's checkpoint; set aside an incompatible one from the old character-level version."""
+    p = ckpt_path(mid)
+    if not os.path.exists(p):
         return None
-    ck = torch.load(CKPT, map_location=DEVICE, weights_only=False)
+    ck = torch.load(p, map_location=DEVICE, weights_only=False)
     if ck.get("tokenizer") != TOKENIZER:
-        os.replace(CKPT, CKPT.replace("ckpt.pt", "ckpt-legacy-char.pt"))
-        log("Old character-level checkpoint moved to out/ckpt-legacy-char.pt (incompatible with the new Arabic+code tokenizer)")
+        os.replace(p, p.replace(".pt", "-legacy-char.pt"))
+        log(f"Old character-level checkpoint moved aside ({os.path.basename(p)}) - incompatible with the Arabic+code tokenizer")
         return None
+    ck["cfg"] = {**DEFAULTS, "model": mid, "kind": FAMILY.get(mid, {}).get("kind", "mixed"), **ck["cfg"]}
     return ck
 
 
+def train_config(body):
+    mid = str((body.get("cfg") or {}).get("model") or body.get("model") or DEFAULT_MODEL)
+    if mid not in FAMILY:
+        raise ValueError(f"Unknown model {mid}. Choose one of: {', '.join(FAMILY)}")
+    preset = FAMILY[mid]
+    cfg = {**DEFAULTS, **{k: preset[k] for k in ARCH}, "model": mid, "kind": preset["kind"]}
+    for k, v in (body.get("cfg") or {}).items():
+        if k in DEFAULTS:
+            try:
+                v = type(DEFAULTS[k])(float(v))
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid value for {k}")
+            lo, hi = LIMITS[k]
+            if not lo <= v <= hi:
+                raise ValueError(f"{k} must be between {lo} and {hi}")
+            cfg[k] = v
+    if cfg["n_embd"] % cfg["n_head"]:
+        raise ValueError("n_embd must be divisible by n_head")
+    return cfg
+
+
 def train_loop(cfg, resume):
+    mid = cfg["model"]
     try:
         torch.set_num_threads(int(cfg["threads"]))
-        prepare_corpus()
+        S["phase"] = "preparing_data"
+        log(f"{FAMILY[mid]['title']}: building the {cfg['kind']} corpus...")
+        info = prepare_data.build(HOME, kind=cfg["kind"])
+        log(f"Corpus ready: {info['code_files']} code files, {info['web_docs']} web documents, "
+            f"{info['train_tokens'] + info['val_tokens']:,} bytes")
         S["phase"] = "training"
         start_it = 0
-        ck = load_ckpt() if resume else None
+        ck = load_ckpt(mid) if resume else None
         if ck:
             keep = {k: cfg[k] for k in ("threads", "max_minutes")}
-            cfg = {**DEFAULTS, **ck["cfg"], **keep, "max_iters": max(cfg["max_iters"], ck["iter"] + 1)}
+            cfg = {**ck["cfg"], **keep, "max_iters": max(cfg["max_iters"], ck["iter"] + 1)}
             model = build(cfg)
             model.load_state_dict(ck["model"])
             start_it, S["history"] = ck["iter"], ck.get("history", [])
             opt = model.configure_optimizers(cfg["weight_decay"], cfg["learning_rate"], (0.9, 0.99), DEVICE)
             opt.load_state_dict(ck["optimizer"])
-            log(f"Resuming from step {start_it}")
+            log(f"Resuming {mid} from step {start_it}")
         else:
             if resume:
-                log("No compatible checkpoint - starting a new model")
+                log(f"No compatible checkpoint for {mid} - starting a new model")
             torch.manual_seed(1337)
             model = build(cfg)
             opt = model.configure_optimizers(cfg["weight_decay"], cfg["learning_rate"], (0.9, 0.99), DEVICE)
             S["history"] = []
         S.update(model=model, cfg=cfg, params=model.get_num_params(), started=time.time())
-        log(f"MaxCoder: {S['params'] / 1e6:.2f}M parameters on {DEVICE}, {int(cfg['threads'])} thread(s)")
+        log(f"{mid}: {S['params'] / 1e6:.2f}M parameters on {DEVICE}, {int(cfg['threads'])} thread(s)")
         deadline = time.time() + cfg["max_minutes"] * 60 if cfg["max_minutes"] else None
         model.train()
         t0 = time.time()
@@ -187,49 +230,72 @@ def train_loop(cfg, resume):
             S["last_loss"] = loss.item()
         with lock:
             save(model, opt, cfg, S["iter"])
+        LOADED.pop(mid, None)
         log("Checkpoint saved" + (" (stopped)" if S["stop"] else " - training finished"))
     except Exception as e:
         log(f"ERROR: {e!r}")
     finally:
         torch.set_num_threads(LIGHT_THREADS)
-        S.update(running=False, stop=False, phase="idle")
+        S.update(running=False, stop=False, phase="idle", model=None)
 
 
-def ensure_model():
-    # Reload when the checkpoint changed on disk (terminal training, or a model pulled from GitHub).
-    mt = os.path.getmtime(CKPT) if os.path.exists(CKPT) else None
-    if not mt:
-        if not S["running"]:
-            S["model"] = None
-        return S["model"]
-    if not S["running"] and (S["model"] is None or S.get("ckpt_mtime") != mt):
-        S["ckpt_mtime"] = mt
-        ck = load_ckpt()
+def get_model(mid):
+    """The model for inference: the one being trained (if it is this one) or the saved checkpoint (cached)."""
+    if S["running"] and S["model_id"] == mid and S["model"] is not None:
+        return S["model"], S["cfg"]
+    p = ckpt_path(mid)
+    if not os.path.exists(p):
+        LOADED.pop(mid, None)
+        return None, None
+    mt = os.path.getmtime(p)
+    c = LOADED.get(mid)
+    if not c or c["mtime"] != mt:
+        ck = load_ckpt(mid)
         if ck is None:
-            S["model"] = None
-            return None
+            LOADED.pop(mid, None)
+            return None, None
         m = build(ck["cfg"])
         m.load_state_dict(ck["model"])
         m.eval()
-        S.update(model=m, cfg={**DEFAULTS, **ck["cfg"]}, params=m.get_num_params(), iter=ck["iter"],
-                 history=ck.get("history", []), ckpt_corpus=ck.get("corpus"), ckpt_saved=ck.get("saved_at"))
-    return S["model"]
+        c = LOADED[mid] = dict(mtime=mt, model=m, cfg=ck["cfg"], iter=ck["iter"], history=ck.get("history", []),
+                               saved_at=ck.get("saved_at"), corpus=ck.get("corpus"))
+    return c["model"], c["cfg"]
+
+
+def summary(mid):
+    preset = FAMILY[mid]
+    arch = {**DEFAULTS, **{k: preset[k] for k in ARCH}}
+    out = dict(id=mid, title=preset["title"], kind=preset["kind"], params=est_params(arch), arch={k: preset[k] for k in ARCH},
+               ready=False, iter=0, history=[], saved_at=None, val=None, asset=asset_name(mid), training=False)
+    if S["running"] and S["model_id"] == mid:
+        out.update(ready=S["model"] is not None, iter=S["iter"], history=S["history"], training=True)
+    else:
+        try:
+            m, _ = get_model(mid)
+        except Exception as e:
+            log(f"ERROR loading {mid}: {e!r}")
+            m = None
+        if m is not None:
+            c = LOADED[mid]
+            out.update(ready=True, iter=c["iter"], history=c["history"], saved_at=c["saved_at"])
+    if out["history"]:
+        out["val"] = out["history"][-1]["val"]
+    return out
 
 
 def status():
-    try:
-        ensure_model()
-    except Exception as e:
-        log(f"ERROR loading checkpoint: {e!r}")
     docs = web_learn.knowledge(HOME)
-    cfg = {**DEFAULTS, **(S["cfg"] or {})}
-    return dict(model_id=MODEL_ID, name="MaxCoder", running=S["running"], phase=S["phase"], busy=S["busy"], iter=S["iter"],
-                cfg=cfg, defaults=DEFAULTS, params=S["params"], history=S["history"], log=S["log"][-80:],
+    models = [summary(mid) for mid in FAMILY]
+    cur_id = S["model_id"] if S["running"] else DEFAULT_MODEL
+    cur = next(m for m in models if m["id"] == cur_id)
+    cfg = {**DEFAULTS, **(S["cfg"] or {})} if S["running"] and S["cfg"] else {**DEFAULTS, **cur["arch"], "model": cur_id}
+    return dict(running=S["running"], phase=S["phase"], busy=S["busy"], training_model=S["model_id"] if S["running"] else None,
+                iter=cur["iter"], cfg=cfg, defaults=DEFAULTS, family=models,
+                params=S["params"] if S["running"] and S["params"] else cur["params"], history=cur["history"], log=S["log"][-80:],
                 tok_per_s=S["tok_per_s"] if S["running"] else 0, last_loss=S["last_loss"], device=DEVICE, cores=CORES,
-                light_threads=LIGHT_THREADS, has_ckpt=os.path.exists(CKPT), ready=S["model"] is not None,
-                elapsed=(time.time() - S["started"]) if S["started"] and S["running"] else 0, vocab=VOCAB,
-                tokenizer=TOKENIZER, block_size=cfg["block_size"], ckpt_corpus=S.get("ckpt_corpus"),
-                ckpt_saved=S.get("ckpt_saved"), repo=REPO,
+                light_threads=LIGHT_THREADS, has_ckpt=os.path.exists(ckpt_path(cur_id)),
+                ready=any(m["ready"] for m in models), vocab=VOCAB, tokenizer=TOKENIZER, block_size=cfg["block_size"],
+                ckpt_saved=cur["saved_at"], repo=REPO, model_id=cur_id,
                 knowledge=dict(docs=len(docs), ar=sum(d["lang"] == "ar" for d in docs),
                                en=sum(d["lang"] == "en" for d in docs), bytes=sum(d["bytes"] for d in docs),
                                items=docs[-200:]))
@@ -237,29 +303,34 @@ def status():
 
 def start(body):
     if S["running"]:
-        return 409, dict(error="ALREADY_RUNNING", message="Training is already running")
-    cfg = dict(DEFAULTS)
-    for k, v in (body.get("cfg") or {}).items():
-        if k in cfg:
-            try:
-                v = type(DEFAULTS[k])(float(v))
-            except (TypeError, ValueError):
-                return 400, dict(error="BAD_CONFIG", message=f"Invalid value for {k}")
-            lo, hi = LIMITS[k]
-            if not lo <= v <= hi:
-                return 400, dict(error="BAD_CONFIG", message=f"{k} must be between {lo} and {hi}")
-            cfg[k] = v
-    if cfg["n_embd"] % cfg["n_head"]:
-        return 400, dict(error="BAD_CONFIG", message="n_embd must be divisible by n_head")
-    S.update(running=True, stop=False, log=[], phase="starting")
+        return 409, dict(error="ALREADY_RUNNING", message=f"Already training {S['model_id']}")
+    try:
+        cfg = train_config(body)
+    except ValueError as e:
+        return 400, dict(error="BAD_CONFIG", message=str(e))
+    S.update(running=True, stop=False, log=[], phase="starting", model_id=cfg["model"], iter=0, history=[], params=0, model=None)
     threading.Thread(target=train_loop, args=(cfg, bool(body.get("resume"))), daemon=True).start()
-    return 200, dict(ok=True)
+    return 200, dict(ok=True, model=cfg["model"])
+
+
+def best_ready(prefer):
+    for mid in prefer:
+        try:
+            if mid in FAMILY and get_model(mid)[0] is not None:
+                return mid
+        except Exception:
+            continue
+    return None
 
 
 def generate(body):
-    model = ensure_model()
-    if model is None:
-        return 409, dict(error="NOT_TRAINED", message="MaxCoder has no compatible checkpoint yet - train it or pull it from GitHub")
+    mid = str(body.get("model") or "")
+    if mid and mid not in FAMILY:
+        return 400, dict(error="BAD_REQUEST", message="Unknown model")
+    mid = best_ready(([mid] if mid else []) + CODE_PREFERENCE + list(FAMILY))
+    if not mid:
+        return 409, dict(error="NOT_TRAINED", message="No trained MaxCoder model yet - train one or download it from GitHub")
+    model, cfg = get_model(mid)
     prompt = str(body.get("prompt") or "\n")[-4000:].replace("\t", "    ")
     ids = prepare_data.encode(prompt) or [10]
     n = max(1, min(int(body.get("max_new_tokens", 400)), 3000))
@@ -274,7 +345,14 @@ def generate(body):
             model.train()
     text = prepare_data.decode(y[0].tolist())
     p = prepare_data.decode(ids)
-    return 200, dict(text=text, prompt=p, completion=text[len(p):], prompt_tokens=len(ids), completion_tokens=n)
+    return 200, dict(text=text, prompt=p, completion=text[len(p):], prompt_tokens=len(ids), completion_tokens=n, model=mid)
+
+
+def coder_for_chat(src):
+    code, r = generate(dict(prompt=src, max_new_tokens=240, temperature=0.6))
+    if code != 200:
+        raise RuntimeError(r.get("message"))
+    return r["completion"]
 
 
 def learn(body):
@@ -301,9 +379,10 @@ def learn(body):
 
 
 def chat(body):
-    """Chat mode: small talk, answers from memory, or web search (Wikipedia) with sources."""
+    """Chat mode: the agent team (router, memory, researcher, verifier, writer, calculator, coder)."""
     try:
-        r = chat_mode.answer(str(body.get("message") or "")[:2000], HOME, learn=body.get("learn", True) is not False)
+        r = chat_mode.answer(str(body.get("message") or "")[:2000], HOME, learn=body.get("learn", True) is not False,
+                             session=str(body.get("session") or "default")[:40], coder=coder_for_chat)
         if r["mode"] in ("web", "url"):
             log(f"Chat: learned a new article from the web ({r['sources'][0]})")
         return 200, r
@@ -324,41 +403,55 @@ def forget(body):
 
 
 def pull(body):
-    """Download the model trained on GitHub Actions (release asset) into out/ckpt.pt."""
-    if S["running"] or S["busy"]:
-        return 409, dict(error="BUSY", message="Stop training first")
+    """Download models trained on GitHub Actions (release assets). body.model: one id, or "all"."""
+    if S["busy"]:
+        return 409, dict(error="BUSY", message=f"Already {S['busy']}")
     repo = str(body.get("repo") or REPO)
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         return 400, dict(error="BAD_REQUEST", message="repo must look like owner/name")
-    url = f"https://github.com/{repo}/releases/download/{RELEASE_TAG}/ckpt.pt"
+    want = str(body.get("model") or "all")
+    ids = list(FAMILY) if want == "all" else [want]
+    if any(i not in FAMILY for i in ids):
+        return 400, dict(error="BAD_REQUEST", message="Unknown model")
+    if S["running"] and S["model_id"] in ids:
+        ids = [i for i in ids if i != S["model_id"]]
     S["busy"] = "downloading"
-    tmp = CKPT + ".download"
+    got, missing = [], []
     try:
-        os.makedirs(os.path.dirname(CKPT), exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": web_learn.UA})
-        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-            total = 0
-            while chunk := r.read(1 << 20):
-                total += len(chunk)
-                if total > 1_500_000_000:
-                    raise ValueError("file too large")
-                f.write(chunk)
-        ck = torch.load(tmp, map_location="cpu", weights_only=False)
-        if ck.get("tokenizer") != TOKENIZER:
-            raise ValueError("downloaded file is not a MaxCoder checkpoint")
-        os.replace(tmp, CKPT)
-        S["model"] = None
-        log(f"Pulled the cloud-trained model from {repo} (step {ck['iter']})")
-        return 200, dict(ok=True, iter=ck["iter"], bytes=total)
-    except urllib.error.HTTPError as e:
-        return 404 if e.code == 404 else 502, dict(error="PULL_FAILED", message=(
-            "No cloud-trained model yet - run the 'MaxCoder training' workflow on GitHub first" if e.code == 404 else f"GitHub returned {e.code}"))
+        for mid in ids:
+            url = f"https://github.com/{repo}/releases/download/{RELEASE_TAG}/{asset_name(mid)}"
+            dest = ckpt_path(mid)
+            tmp = dest + ".download"
+            try:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                req = urllib.request.Request(url, headers={"User-Agent": web_learn.UA})
+                with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+                    total = 0
+                    while chunk := r.read(1 << 20):
+                        total += len(chunk)
+                        if total > 1_500_000_000:
+                            raise ValueError("file too large")
+                        f.write(chunk)
+                ck = torch.load(tmp, map_location="cpu", weights_only=False)
+                if ck.get("tokenizer") != TOKENIZER:
+                    raise ValueError("not a MaxCoder checkpoint")
+                os.replace(tmp, dest)
+                LOADED.pop(mid, None)
+                got.append(dict(model=mid, iter=ck["iter"], bytes=total))
+                log(f"Downloaded {mid} from {repo} (step {ck['iter']})")
+            except urllib.error.HTTPError as e:
+                missing.append(mid if e.code == 404 else f"{mid} (HTTP {e.code})")
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+        if not got:
+            return 404, dict(error="PULL_FAILED", missing=missing,
+                             message="No cloud-trained model yet - run the 'MaxCoder training' workflow on GitHub first")
+        return 200, dict(ok=True, models=got, missing=missing, iter=got[0]["iter"])
     except Exception as e:
         return 502, dict(error="PULL_FAILED", message=str(e))
     finally:
         S["busy"] = None
-        if os.path.exists(tmp):
-            os.remove(tmp)
 
 
 class H(BaseHTTPRequestHandler):
@@ -407,7 +500,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def cli_train(argv):
-    """Headless training from a terminal / CI: python trainer/service.py --train [--resume] [key=value ...]"""
+    """Headless training from a terminal / CI: python trainer/service.py --train [--resume] model=<id> [key=value ...]"""
     body = dict(resume="--resume" in argv, cfg=dict(a.split("=", 1) for a in argv if "=" in a))
     code, res = start(body)
     if code != 200:
@@ -430,6 +523,10 @@ def cli_train(argv):
 
 
 if __name__ == "__main__":
+    if "--list" in sys.argv:
+        for mid, p in FAMILY.items():
+            print(f"{mid:18} {est_params({**DEFAULTS, **p}) / 1e6:5.1f}M  {p['kind']:5}  {p['title']}")
+        sys.exit(0)
     if "--train" in sys.argv:
         if "--no-nice" not in sys.argv:
             be_nice()

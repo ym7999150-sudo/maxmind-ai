@@ -51,19 +51,33 @@ function createTrainer(ctx) {
     })();
     return starting;
   }
-  function stop() { if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; } }
+  function stop() { if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; starting = null; } }
   process.once('exit', stop);
 
   /** Call the Python service, starting it if needed. Errors are mapped to MaxMindError for the HTTP layer. */
+  let lastUse = Date.now(), busyRemote = false, inFlight = 0;
   async function call(method, p, body, timeoutMs) {
-    await startProcess();
-    let r;
-    try { r = await raw(method, p, body, timeoutMs); }
-    catch (e) { throw new MaxMindError('TRAINER_UNAVAILABLE', 'MaxCoder service is not responding: ' + (e.message || e), { status: 503 }); }
-    if (r.status >= 400) throw new MaxMindError(r.data.error || 'TRAINER_ERROR', r.data.message || r.data.error || 'MaxCoder error', { status: r.status === 401 ? 503 : r.status });
-    return r.data;
+    lastUse = Date.now(); inFlight++;
+    try {
+      await startProcess();
+      let r;
+      try { r = await raw(method, p, body, timeoutMs); }
+      catch (e) { throw new MaxMindError('TRAINER_UNAVAILABLE', 'MaxCoder service is not responding: ' + (e.message || e), { status: 503 }); }
+      if (p === '/status' && r.status === 200) busyRemote = !!(r.data.running || r.data.busy);
+      if (r.status >= 400) throw new MaxMindError(r.data.error || 'TRAINER_ERROR', r.data.message || r.data.error || 'MaxCoder error', { status: r.status === 401 ? 503 : r.status });
+      return r.data;
+    } finally { inFlight--; lastUse = Date.now(); }
   }
-  const serviceInfo = () => ({ running: !!proc, starting: !!starting, port, python, error: lastError, output: output.slice(-10) });
+  const serviceInfo = () => ({ running: !!proc, starting: !!starting, port, python, error: lastError, output: output.slice(-10), idleStopMinutes: IDLE_MIN });
+
+  // Zero load when unused: stop the Python process after IDLE_MIN minutes without requests (never while training).
+  const IDLE_MIN = Number(process.env.MAXCODER_IDLE_MINUTES || 10);
+  const idleTimer = setInterval(async () => {
+    if (!proc || starting || inFlight || Date.now() - lastUse < IDLE_MIN * 60000) return;
+    try { const r = await raw('GET', '/status', null, 5000); busyRemote = !!(r.data.running || r.data.busy); } catch { /* ignore */ }
+    if (!busyRemote && Date.now() - lastUse >= IDLE_MIN * 60000) stop();
+  }, 60000);
+  idleTimer.unref();
 
   // ------------------------------------------------------------------ provider adapter
   const asProvider = (fn) => async (...a) => {
@@ -83,13 +97,12 @@ function createTrainer(ctx) {
   }
   const CAPS = { ...UNKNOWN_CAPS(), chat: true, vision: false, streaming: true, toolCalling: false, embeddings: false, imageGeneration: false, audioInput: false, audioOutput: false, structuredOutput: false };
   const FREE = { inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: null, imagePerUnit: null, source: 'local (free)' };
-  /** Two modes of the same AI: Coder (the trained model continues code) and Chat (talks, answers from memory or the web). */
+  /** Chat (the agent team: talks, remembers, searches the web) + every model of the family (code/text completion). */
   const listModels = asProvider(async (c) => {
     checkKey(c); const s = await call('GET', '/status');
-    return [
-      { modelId: CHAT_ID, name: 'MaxCoder · Chat (talks + web search, Arabic/English)', kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: 2000, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE },
-      { modelId: MODEL_ID, name: `MaxCoder · Coder 7M (code completion${s.ready ? '' : ', not trained yet'})`, kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: s.block_size || 256, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE }
-    ];
+    const one = (modelId, name, ctxLen) => ({ modelId, name, kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: ctxLen, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE });
+    return [one(CHAT_ID, 'MaxCoder · Chat (agent team: talks, learns, searches the web)', 2000),
+      ...(s.family || []).map((m) => one(m.id, `${m.title}${m.ready ? '' : ' (not trained yet)'}`, s.block_size || 256))];
   });
   const lastText = (req) => flat(req.messages[req.messages.length - 1] || { content: '' });
   const chat = asProvider(async (c, req) => {
@@ -97,12 +110,13 @@ function createTrainer(ctx) {
     const last = lastText(req); const health = /^Reply with the single word/.test(last);
     if (req.model === CHAT_ID) {
       if (health) return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } };
-      const r = await call('POST', '/chat', { message: last }, 120000);
-      const n = Math.ceil(last.length / 4), m = Math.ceil(r.answer.length / 4);
-      return { content: r.answer, finishReason: 'stop', usage: { input: n, output: m, total: n + m, estimated: true } };
+      const r = await call('POST', '/chat', { message: last, session: 'chat' }, 120000);
+      const content = (r.thinking ? `_${r.thinking}_\n\n` : '') + r.answer;
+      const n = Math.ceil(last.length / 4), m = Math.ceil(content.length / 4);
+      return { content, finishReason: 'stop', usage: { input: n, output: m, total: n + m, estimated: true } };
     }
     const p = health ? { text: 'def ', code: true } : promptOf(req);
-    const r = await call('POST', '/generate', { prompt: p.text, max_new_tokens: health ? 8 : Math.min(req.maxTokens || 400, 500), temperature: req.temperature ?? 0.7, top_k: 20 }, 120000);
+    const r = await call('POST', '/generate', { model: req.model, prompt: p.text, max_new_tokens: health ? 8 : Math.min(req.maxTokens || 400, 500), temperature: req.temperature ?? 0.7, top_k: 20 }, 120000);
     const content = health ? 'ok' : p.code ? '```' + p.lang + '\n' + r.prompt + r.completion + '\n```' : r.prompt + r.completion;
     return { content, finishReason: 'stop', usage: { input: r.prompt_tokens, output: r.completion_tokens, total: r.prompt_tokens + r.completion_tokens } };
   });
@@ -113,8 +127,9 @@ function createTrainer(ctx) {
     healthCheck: async (c, modelId) => {
       const t0 = Date.now();
       try {
-        checkKey(c); const s = await call('GET', '/status'); const ok = modelId === CHAT_ID || s.ready;
-        return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: 409, error: 'MaxCoder Coder is not trained yet' };
+        checkKey(c); const s = await call('GET', '/status');
+        const ok = modelId === CHAT_ID || !!(s.family || []).find((m) => m.id === modelId && m.ready);
+        return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: 409, error: 'This MaxCoder model is not trained/downloaded yet' };
       } catch (e) { return { state: e.kind === 'AUTH_FAILED' ? 'AUTH_FAILED' : 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: e.httpStatus || null, error: e.message }; }
     },
     getCapabilities: async () => ({ source: 'local' })

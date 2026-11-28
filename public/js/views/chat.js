@@ -1,5 +1,6 @@
 import { h, $, clear, state, GET, POST, PATCH, toast, errMsg, renderMarkdown, download, fmt, modal, skeleton, emptyState, downloadAuthed } from '../core.js';
 import { t, getLang } from '../i18n.js';
+import { icon } from '../icons.js';
 
 let msgs = [], busy = false, abortCtl = null, atts = [], listEl, composerEl, inputEl, onChatsChanged = () => {}, canImage = false, lastPayload = null, tts = null;
 export const chatHooks = { set onChanged(fn) { onChatsChanged = fn; } };
@@ -21,10 +22,10 @@ export async function renderChat(root) {
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => { upload([...e.target.files]); e.target.value = ''; } });
   inputEl = h('textarea', { rows: 1, placeholder: t('chat.placeholder'), 'aria-label': t('chat.placeholder'), dir: 'auto', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }, oninput: () => { inputEl.style.height = 'auto'; inputEl.style.height = Math.min(200, inputEl.scrollHeight) + 'px'; } });
   const sendBtn = h('button', { class: 'btn primary', id: 'sendBtn', onclick: () => (busy ? stop() : send()) }, t('chat.send'));
-  const imgBtn = h('button', { class: 'btn', id: 'imgBtn', hidden: true, title: t('chat.generateImage'), onclick: genImage }, '🎨');
-  const micBtn = h('button', { class: 'btn', id: 'micBtn', title: t('chat.voice'), 'aria-label': t('chat.voice'), onclick: toggleVoice }, '🎤');
+  const imgBtn = h('button', { class: 'btn', id: 'imgBtn', hidden: true, title: t('chat.generateImage'), onclick: genImage }, icon('palette'));
+  const micBtn = h('button', { class: 'btn', id: 'micBtn', title: t('chat.voice'), 'aria-label': t('chat.voice'), onclick: toggleVoice }, icon('mic'));
   composerEl = h('div', { class: 'composer' }, h('div', { class: 'in' }, h('div', { class: 'atts', id: 'atts' }),
-    inputEl, h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn', onclick: () => fileInput.click(), title: t('chat.attach') }, '📎 ', t('chat.attach')), micBtn, imgBtn, fileInput,
+    inputEl, h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn', onclick: () => fileInput.click(), title: t('chat.attach') }, icon('clip', { size: 16 }), t('chat.attach')), micBtn, imgBtn, fileInput,
       h('span', { class: 'grow' }), h('label', { class: 'row sm muted', for: 'crit', title: t('chat.criticalHint') }, critical, t('chat.critical')), modeSel, sendBtn)));
   const wrap = h('div', { class: 'chat' }, h('div', { class: 'msgs', id: 'msgScroll' }, listEl), composerEl); root.append(wrap);
   wrap.addEventListener('dragover', (e) => { e.preventDefault(); composerEl.classList.add('drop'); }); wrap.addEventListener('dragleave', () => composerEl.classList.remove('drop'));
@@ -47,9 +48,9 @@ const scrollDown = () => { const s = $('#msgScroll'); if (s) s.scrollTop = s.scr
 function renderMsg(m, i) {
   const last = i === msgs.length - 1; const isUser = m.role === 'user';
   const bubble = h('div', { class: 'bubble' }); if (isUser) bubble.textContent = m.content; else { bubble.innerHTML = renderMarkdown(m.content); fixImgs(bubble); }
-  if (isUser && m.meta && m.meta.attachments) bubble.append(h('div', { class: 'muted sm' }, m.meta.attachments.map((a) => '📎 ' + a.name).join('  ')));
+  if (isUser && m.meta && m.meta.attachments) bubble.append(h('div', { class: 'muted sm' }, m.meta.attachments.map((a) => [icon('clip', { size: 13 }), ' ' + a.name + '  '])));
   const acts = h('div', { class: 'acts' }, h('button', { class: 'btn sm ghost', dataset: { act: 'copy', i } }, t('chat.copy')));
-  if (!isUser) acts.append(h('button', { class: 'btn sm ghost', dataset: { act: 'speak', i } }, '🔊 ' + t('chat.speak')));
+  if (!isUser) acts.append(h('button', { class: 'btn sm ghost', dataset: { act: 'speak', i } }, icon('speaker', { size: 15 }), t('chat.speak')));
   if (isUser) acts.append(h('button', { class: 'btn sm ghost', dataset: { act: 'edit', i } }, t('chat.edit')));
   if (!isUser && last) acts.append(h('button', { class: 'btn sm ghost', dataset: { act: 'regen', i } }, t('chat.regenerate')), h('button', { class: 'btn sm ghost', dataset: { act: 'continue', i } }, t('chat.continue')));
   const el = h('div', { class: 'msg ' + m.role, dir: 'auto' }, bubble, acts);
@@ -61,7 +62,7 @@ const fixImgs = (root) => root.querySelectorAll('img[data-src]').forEach((i) => 
 export function detailsEl(d) {
   const row = (k, v) => [h('dt', null, k), h('dd', null, v)];
   const tk = d.tokens || {}; const top = (d.routing && d.routing.top) || [];
-  return h('details', { class: 'details' }, h('summary', null, `${t('det.title')} · ${d.modelsUsed ?? 0} ${t('det.models')} · ${fmt.num(tk.total)} ${t('det.tokens')} · ${t('det.cache')} ${d.cache}${d.failures && d.failures.length ? ' · ⚠ ' + d.failures.length : ''}`),
+  return h('details', { class: 'details' }, h('summary', null, `${t('det.title')} · ${d.modelsUsed ?? 0} ${t('det.models')} · ${fmt.num(tk.total)} ${t('det.tokens')} · ${t('det.cache')} ${d.cache}${d.failures && d.failures.length ? ' · ' + t('mon.failures') + ': ' + d.failures.length : ''}`),
     h('dl', null, ...row(t('det.strategy'), t('strat.' + d.strategy)), ...row(t('det.primary'), d.primary || '—'), d.reviewer ? row(t('det.reviewer'), d.reviewer) : [], ...row(t('det.synth'), d.synthesizer || '—'),
       ...row(t('det.tokens'), `${fmt.num(tk.input)} in / ${fmt.num(tk.output)} out = ${fmt.num(tk.total)} (${tk.measured ? t('det.measured') : t('det.estimated')})`),
       ...row(t('det.cost'), d.costKnown ? fmt.cost(d.estimatedCost) : t('common.unknown')), ...row(t('det.calls'), String(d.teamCalls ?? 0)), ...row(t('det.cache'), d.cache + (d.cacheSimilarity ? ` (${d.cacheSimilarity})` : '')),
@@ -97,7 +98,7 @@ async function upload(files) {
     } catch (e) { toast(`${f.name}: ${errMsg(e)}`, 'err'); }
   }
 }
-function renderAtts() { const box = $('#atts'); if (!box) return; clear(box); atts.forEach((a, i) => box.append(h('span', { class: 'att' }, a.kind === 'image' ? h('img', { src: '/api/files/' + a.id, alt: a.name }) : '📄', a.name, h('small', { class: 'muted' }, a.textTokens ? `~${fmt.num(a.textTokens)} ${t('det.tokens')}` : ''), h('button', { class: 'btn sm ghost', 'aria-label': t('common.remove'), onclick: () => { atts.splice(i, 1); renderAtts(); } }, '✕')))); }
+function renderAtts() { const box = $('#atts'); if (!box) return; clear(box); atts.forEach((a, i) => box.append(h('span', { class: 'att' }, a.kind === 'image' ? h('img', { src: '/api/files/' + a.id, alt: a.name }) : icon('note', { size: 16 }), a.name, h('small', { class: 'muted' }, a.textTokens ? `~${fmt.num(a.textTokens)} ${t('det.tokens')}` : ''), h('button', { class: 'btn sm ghost', 'aria-label': t('common.remove'), onclick: () => { atts.splice(i, 1); renderAtts(); } }, icon('x', { size: 14 }))))); }
 
 /* ---------- sending / streaming ---------- */
 function send() {
@@ -131,7 +132,7 @@ async function run(payload) {
     }
   } catch (e) { if (e.name !== 'AbortError') err = { message: errMsg(e) }; else done = done || { content: acc, stoppedLocal: true }; }
   state.activeRoute = null; setBusy(false); abortCtl = null; live.remove();
-  if (err) { msgs.push({ role: 'assistant', content: '', error: err }); renderList(); const box = h('div', { class: 'msg assistant' }, h('div', { class: 'bubble', style: { borderColor: 'var(--bad)' } }, h('strong', null, '⚠ ' + (err.code ? t('err.' + err.code) !== 'err.' + err.code ? t('err.' + err.code) : err.code : t('common.error'))), h('p', null, err.message), errHint(err), h('button', { class: 'btn sm', onclick: () => { box.remove(); msgs.pop(); run(lastPayload); } }, t('chat.retry')))); msgs.pop(); listEl.append(box); scrollDown(); if (state.chatId) onChatsChanged(); return; }
+  if (err) { msgs.push({ role: 'assistant', content: '', error: err }); renderList(); const box = h('div', { class: 'msg assistant' }, h('div', { class: 'bubble', style: { borderColor: 'var(--bad)' } }, h('strong', null, icon('alert', { size: 15 }), ' ' + (err.code ? t('err.' + err.code) !== 'err.' + err.code ? t('err.' + err.code) : err.code : t('common.error'))), h('p', null, err.message), errHint(err), h('button', { class: 'btn sm', onclick: () => { box.remove(); msgs.pop(); run(lastPayload); } }, t('chat.retry')))); msgs.pop(); listEl.append(box); scrollDown(); if (state.chatId) onChatsChanged(); return; }
   if (state.chatId) { try { const c = await GET('/chats/' + state.chatId); msgs = c.messages; } catch { /* keep local */ } }
   renderList(); onChatsChanged();
 }
@@ -152,12 +153,12 @@ function toggleVoice() {
   const vl = state.settings.voice.lang; const lang = vl === 'auto' ? (getLang() === 'ar' ? 'ar-SA' : 'en-US') : vl;
   if (SR) {
     rec = new SR(); rec.lang = lang; rec.interimResults = false; rec.onresult = (e) => { inputEl.value += (inputEl.value ? ' ' : '') + [...e.results].map((r) => r[0].transcript).join(' '); inputEl.focus(); };
-    rec.onerror = (e) => toast(t('voice.error') + ': ' + e.error, 'err'); rec.onend = () => { rec = null; btn.textContent = '🎤'; }; btn.textContent = '⏹'; rec.start(); return;
+    rec.onerror = (e) => toast(t('voice.error') + ': ' + e.error, 'err'); rec.onend = () => { rec = null; btn.replaceChildren(icon('mic')); }; btn.replaceChildren(icon('stop')); rec.start(); return;
   }
   if (navigator.mediaDevices && window.MediaRecorder) {
     navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-      const chunks = []; mr = new MediaRecorder(stream); mr.ondataavailable = (e) => chunks.push(e.data); btn.textContent = '⏹';
-      mr.onstop = async () => { stream.getTracks().forEach((x) => x.stop()); btn.textContent = '🎤'; const blob = new Blob(chunks, { type: mr.mimeType }); mr = null;
+      const chunks = []; mr = new MediaRecorder(stream); mr.ondataavailable = (e) => chunks.push(e.data); btn.replaceChildren(icon('stop'));
+      mr.onstop = async () => { stream.getTracks().forEach((x) => x.stop()); btn.replaceChildren(icon('mic')); const blob = new Blob(chunks, { type: mr.mimeType }); mr = null;
         try { const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); }); const r = await POST('/voice/transcribe', { audioBase64: b64, mime: blob.type }); inputEl.value += (inputEl.value ? ' ' : '') + r.text; } catch (e) { toast(errMsg(e), 'err'); } };
       mr.start();
     }).catch(() => toast(t('voice.denied'), 'err')); return;

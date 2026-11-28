@@ -1,5 +1,6 @@
 import { h, clear, state, GET, POST, PUT, PATCH, DEL, toast, errMsg, modal, confirmDialog, fmt, badge, stateBadge, skeleton, emptyState, field, sw, guard } from '../core.js';
 import { t } from '../i18n.js';
+import { icon } from '../icons.js';
 
 const FILTERS = ['all', 'free', 'freemium', 'paid', 'enterprise', 'opensource', 'aggregator', 'custom', 'connected', 'disconnected'];
 let data = { providers: [], connections: [] }, filter = 'all', q = '', sort = 'name', root;
@@ -35,8 +36,8 @@ function providerCard(p) {
     h('div', { class: 'muted sm' }, t('prov.lastChecked') + ': ' + fmt.time(p.lastChecked)),
     h('div', { class: 'row', style: { marginTop: '12px' } }, h('button', { class: 'btn sm primary', onclick: () => addKeyWizard({ providerId: p.id }) }, t('prov.addKey')),
       p.connections ? h('button', { class: 'btn sm', onclick: () => goModels() }, t('prov.models')) : null,
-      p.apiKeyUrl ? h('a', { class: 'btn sm', href: p.apiKeyUrl, target: '_blank', rel: 'noopener noreferrer' }, t('prov.getKey') + ' ↗') : null,
-      p.documentationUrl ? h('a', { class: 'btn sm', href: p.documentationUrl, target: '_blank', rel: 'noopener noreferrer' }, t('prov.docs') + ' ↗') : null));
+      p.apiKeyUrl ? h('a', { class: 'btn sm', href: p.apiKeyUrl, target: '_blank', rel: 'noopener noreferrer' }, t('prov.getKey'), ' ', icon('external', { size: 13 })) : null,
+      p.documentationUrl ? h('a', { class: 'btn sm', href: p.documentationUrl, target: '_blank', rel: 'noopener noreferrer' }, t('prov.docs'), ' ', icon('external', { size: 13 })) : null));
 }
 function connCard(c) {
   const s = c.stats; const act = guard(async (fn) => { await fn(); await renderProviders(root); });
@@ -64,7 +65,7 @@ export function addKeyWizard(pre = {}) {
   const custom = h('div', { hidden: true }, field(t('wiz.providerName'), cName), field(t('wiz.baseUrl'), cUrl), field(t('wiz.protocol'), cProto), h('p', { class: 'muted sm' }, t('wiz.httpsOnly')));
   const steps = h('div', { class: 'steps' }); const status = h('div'); const results = h('div');
   provSel.onchange = () => { custom.hidden = !['__custom', '__openai'].includes(provSel.value); cProto.parentElement; if (provSel.value === '__openai') cProto.value = 'openai-compatible'; };
-  const setSteps = (cur, fail) => { clear(steps); ['detect', 'validate', 'discover', 'test'].forEach((k, i) => { const order = ['detect', 'validate', 'discover', 'test']; const ci = order.indexOf(cur); steps.append(h('span', { class: 'badge', dataset: { s: fail === k ? 'fail' : i < ci ? 'done' : i === ci ? 'run' : '' } }, (i < ci ? '✓ ' : fail === k ? '✗ ' : '') + t('wiz.step.' + k))); }); };
+  const setSteps = (cur, fail) => { clear(steps); ['detect', 'validate', 'discover', 'test'].forEach((k, i) => { const order = ['detect', 'validate', 'discover', 'test']; const ci = order.indexOf(cur); steps.append(h('span', { class: 'badge', dataset: { s: fail === k ? 'fail' : i < ci ? 'done' : i === ci ? 'run' : '' } }, i < ci ? icon('check', { size: 14 }) : fail === k ? icon('x', { size: 14 }) : null, ' ' + t('wiz.step.' + k))); }); };
   const nameIn = h('input', { type: 'text', maxlength: 60 });
 
   function showInput(msg) {

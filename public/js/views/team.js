@@ -1,5 +1,6 @@
 import { h, clear, state, GET, PUT, toast, errMsg, fmt, stateBadge, skeleton, emptyState, field, sw, guard } from '../core.js';
 import { t } from '../i18n.js';
+import { icon } from '../icons.js';
 
 const W = ['capability', 'userPreference', 'expertise', 'health', 'performance', 'cost', 'latency', 'history'];
 export async function renderTeam(root) {
@@ -9,7 +10,7 @@ export async function renderTeam(root) {
   const save = guard(async () => { state.settings = await PUT('/settings', { team: s.team, router: s.router, chat: { mode: s.chat.mode } }); toast(t('common.saved'), 'ok'); });
   const num = (obj, k, min, max) => h('input', { type: 'number', min, max, value: obj[k], onchange: (e) => { obj[k] = Math.min(max, Math.max(min, +e.target.value)); e.target.value = obj[k]; } });
   const modelOpt = (sel) => [h('option', { value: '' }, '—'), usable.map((m) => h('option', { value: m.key, selected: sel === m.key }, `${m.providerName} · ${m.connectionName} · ${m.modelId}`))];
-  const teamRows = h('div'); const drawTeam = () => { clear(teamRows); s.team.selectedTeam.forEach((r, i) => teamRows.append(h('div', { class: 'row', style: { marginBottom: '6px' } }, h('select', { style: { flex: 1 }, onchange: (e) => { r.key = e.target.value; } }, modelOpt(r.key)), h('select', { style: { width: '160px' }, onchange: (e) => { r.role = e.target.value; } }, ['worker', 'coder', 'analyst', 'researcher', 'writer', 'specialist', 'reviewer', 'synthesizer'].map((x) => h('option', { value: x, selected: r.role === x }, t('role.' + x) !== 'role.' + x ? t('role.' + x) : x))), h('button', { class: 'btn sm danger', onclick: () => { s.team.selectedTeam.splice(i, 1); drawTeam(); } }, '✕')))); }; drawTeam();
+  const teamRows = h('div'); const drawTeam = () => { clear(teamRows); s.team.selectedTeam.forEach((r, i) => teamRows.append(h('div', { class: 'row', style: { marginBottom: '6px' } }, h('select', { style: { flex: 1 }, onchange: (e) => { r.key = e.target.value; } }, modelOpt(r.key)), h('select', { style: { width: '160px' }, onchange: (e) => { r.role = e.target.value; } }, ['worker', 'coder', 'analyst', 'researcher', 'writer', 'specialist', 'reviewer', 'synthesizer'].map((x) => h('option', { value: x, selected: r.role === x }, t('role.' + x) !== 'role.' + x ? t('role.' + x) : x))), h('button', { class: 'btn sm danger', onclick: () => { s.team.selectedTeam.splice(i, 1); drawTeam(); } }, icon('x', { size: 14 }))))); }; drawTeam();
   const wsum = () => W.reduce((a, k) => a + (+s.router.weights[k] || 0), 0);
   const wOut = h('span', { class: 'muted sm' }); const wRows = W.map((k) => { const out = h('b', null, String(s.router.weights[k])); const e = h('input', { type: 'range', min: 0, max: 100, step: 1, value: s.router.weights[k], 'aria-label': t('w.' + k), oninput: () => { s.router.weights[k] = +e.value; out.textContent = e.value; wOut.textContent = t('team.weightsSum', { n: wsum() }); } }); return h('div', null, h('label', { class: 'f' }, t('w.' + k), ' ', out), e); }); wOut.textContent = t('team.weightsSum', { n: wsum() });
   clear(root).append(h('div', { class: 'wrap' }, h('h2', null, t('team.title')), h('p', { class: 'muted' }, t('team.intro')),

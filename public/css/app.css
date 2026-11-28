@@ -125,3 +125,16 @@ h2{letter-spacing:.2px;margin:0 0 6px}
 .mm-log{overflow-wrap:anywhere}
 .mm-msg{overflow-wrap:anywhere}
 .mm-ask{flex:1;min-width:0}
+
+/* icons + MaxCoder page */
+.ico{flex:none;vertical-align:-3px}
+.btn{display:inline-flex;align-items:center;gap:7px}
+.mm-title{display:flex;align-items:center;gap:8px}
+.mm-select{width:auto;max-width:100%}
+.mm-think{margin:0 0 8px;font-size:12.5px;color:var(--muted)}
+.mm-think summary{cursor:pointer;display:flex;align-items:center;gap:6px;list-style:none}
+.mm-think summary::-webkit-details-marker{display:none}
+.mm-steps{margin:6px 0 0;padding-inline-start:18px;display:flex;flex-direction:column;gap:4px}
+.mm-steps li{line-height:1.5}.mm-steps li .ico{margin-inline-end:4px;color:var(--accent)}
+.mm-dots::after{content:'';animation:mmdots 1.2s steps(4) infinite}
+@keyframes mmdots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
