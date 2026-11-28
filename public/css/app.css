@@ -115,3 +115,13 @@ h2{letter-spacing:.2px;margin:0 0 6px}
 @media(max-width:1000px){.mm-grid,.mm-grid+.mm-grid{grid-template-columns:1fr}}
 .mm-klist{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px}
 .mm-klist a{color:var(--text);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm-chat{height:340px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--panel2);border:1px solid var(--border);border-radius:10px}
+.mm-msg{max-width:88%;padding:9px 12px;border-radius:12px;line-height:1.6;white-space:normal}
+.mm-msg p{margin:0 0 6px}.mm-msg ul{margin:4px 0;padding-inline-start:18px}
+.mm-msg.me{align-self:flex-end;background:var(--accent);color:var(--accent-fg);white-space:pre-wrap}
+.mm-msg.bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border)}
+.mm-msg a{color:var(--info)}
+.mm-grid>*{min-width:0}
+.mm-log{overflow-wrap:anywhere}
+.mm-msg{overflow-wrap:anywhere}
+.mm-ask{flex:1;min-width:0}

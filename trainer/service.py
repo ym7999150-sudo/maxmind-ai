@@ -23,6 +23,7 @@ sys.path.insert(0, HERE)
 from model import GPT, GPTConfig  # noqa: E402
 import prepare_data  # noqa: E402
 import web_learn  # noqa: E402
+import chat_mode  # noqa: E402
 
 HOME = os.environ.get("MAXCODER_HOME", HERE)
 DATA = os.path.join(HOME, "data", "corpus")
@@ -299,6 +300,19 @@ def learn(body):
         S["busy"] = None
 
 
+def chat(body):
+    """Chat mode: small talk, answers from memory, or web search (Wikipedia) with sources."""
+    try:
+        r = chat_mode.answer(str(body.get("message") or "")[:2000], HOME, learn=body.get("learn", True) is not False)
+        if r["mode"] in ("web", "url"):
+            log(f"Chat: learned a new article from the web ({r['sources'][0]})")
+        return 200, r
+    except ValueError as e:
+        return 400, dict(error="BAD_REQUEST", message=str(e))
+    except Exception as e:
+        return 502, dict(error="WEB_FAILED", message=f"Could not reach the web: {e}")
+
+
 def forget(body):
     f = str(body.get("file") or "")
     if not re.fullmatch(r"(ar|en)-[0-9a-f]{12}\.txt", f):
@@ -377,7 +391,7 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return self._send(400, dict(error="BAD_JSON"))
-        routes = {"/train/start": start, "/generate": generate, "/learn": learn, "/knowledge/forget": forget, "/pull": pull}
+        routes = {"/train/start": start, "/generate": generate, "/chat": chat, "/learn": learn, "/knowledge/forget": forget, "/pull": pull}
         if self.path == "/train/stop":
             S["stop"] = True
             return self._send(200, dict(ok=True))

@@ -1,4 +1,4 @@
-import { h, clear, GET, POST, toast, errMsg, fmt, skeleton, emptyState, guard, confirmDialog } from '../core.js';
+import { h, clear, GET, POST, toast, errMsg, fmt, skeleton, emptyState, guard, confirmDialog, renderMarkdown } from '../core.js';
 import { t } from '../i18n.js';
 
 /** MaxCoder: train MAXMIND's own ~7M-parameter code model locally and try it. */
@@ -41,6 +41,28 @@ export async function renderTrain(root) {
   els.resume.onclick = guard(async () => { await POST('/trainer/start', { cfg: cfgNow(), resume: true }); toast(t('train.started'), 'ok'); refresh(); });
   els.stop.onclick = guard(async () => { await POST('/trainer/stop', {}); toast(t('train.stopping')); refresh(); });
 
+
+  // ---- two modes: Chat (talks + web search) and Coder (the trained model)
+  let coderBox;
+  const msgs = h('div', { class: 'mm-chat' });
+  const ask = h('textarea', { rows: 2, dir: 'auto', class: 'mm-ask', placeholder: t('train.chatPh') });
+  const askBtn = h('button', { class: 'btn primary' }, t('train.ask'));
+  const bubble = (who, html) => { const b = h('div', { class: 'mm-msg ' + who, dir: 'auto' }); if (who === 'me') b.textContent = html; else b.innerHTML = html; msgs.append(b); msgs.scrollTop = msgs.scrollHeight; return b; };
+  bubble('bot', renderMarkdown(t('train.chatHello')));
+  askBtn.onclick = guard(async () => {
+    const text = ask.value.trim(); if (!text) return; ask.value = ''; bubble('me', text);
+    const wait = bubble('bot', '⏳ ' + t('train.thinking')); askBtn.disabled = true;
+    try { const r = await POST('/trainer/chat', { message: text }); wait.innerHTML = renderMarkdown(r.answer); wait.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener noreferrer'; }); if (r.mode === 'web' || r.mode === 'url') refresh(); }
+    catch (e) { wait.textContent = '⚠️ ' + errMsg(e); }
+    finally { askBtn.disabled = false; msgs.scrollTop = msgs.scrollHeight; }
+  });
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askBtn.click(); } });
+  const chatBox = h('div', null, msgs, h('div', { class: 'row', style: { marginTop: '8px', alignItems: 'flex-end' } }, ask, askBtn),
+    h('p', { class: 'muted sm' }, t('train.chatNote')));
+  const modeChat = h('button', { class: 'btn primary' }, '💬 ' + t('train.modeChat')), modeCoder = h('button', { class: 'btn' }, '🧑‍💻 ' + t('train.modeCoder'));
+  const setMode = (m) => { chatBox.hidden = m !== 'chat'; coderBox.hidden = m !== 'coder'; modeChat.className = 'btn' + (m === 'chat' ? ' primary' : ''); modeCoder.className = 'btn' + (m === 'coder' ? ' primary' : ''); };
+  modeChat.onclick = () => setMode('chat'); modeCoder.onclick = () => setMode('coder');
+
   const stat = (label, el, extra) => h('div', { class: 'card' }, h('span', { class: 'muted sm' }, label), el, extra || null);
   clear(root).append(h('div', { class: 'wrap' },
     h('div', { class: 'row' }, h('h2', { class: 'grow' }, '🧠 MaxCoder'), els.badge),
@@ -53,10 +75,11 @@ export async function renderTrain(root) {
       h('div', { class: 'card' }, h('h3', null, t('train.chart')), els.canvas,
         h('div', { class: 'row sm muted' }, h('span', { class: 'mm-key', style: { background: 'var(--ok)' } }), 'train', h('span', { class: 'mm-key', style: { background: 'var(--accent)' } }), 'val'))),
     h('div', { class: 'mm-grid' },
-      h('div', { class: 'card' }, h('h3', null, t('train.playground')), prompt,
+      h('div', { class: 'card' }, h('div', { class: 'row', style: { marginBottom: '10px' } }, modeChat, modeCoder), chatBox,
+        coderBox = h('div', { hidden: true }, h('p', { class: 'muted sm' }, t('train.playground')), prompt,
         h('div', { class: 'mm-form', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, h('label', null, h('span', { class: 'muted sm' }, t('train.len')), gLen), h('label', null, h('span', { class: 'muted sm' }, 'Temperature'), gTemp), h('label', null, h('span', { class: 'muted sm' }, 'Top-k'), gTopk)),
         h('div', { class: 'row' }, genBtn, sample('def', 'import os\n\ndef '), sample('class', 'class Stack:\n    def __init__(self):'), sample('for', '    for i in range('), sample('عربي', 'اللغة العربية هي')), out,
-        h('p', { class: 'muted sm' }, t('train.useInChat'))),
+        h('p', { class: 'muted sm' }, t('train.useInChat')))),
       h('div', { class: 'card' }, h('h3', null, t('train.log')), els.log))));
 
   // ---- cloud training (GitHub Actions) + web knowledge

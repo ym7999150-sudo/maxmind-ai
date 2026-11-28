@@ -56,19 +56,30 @@ def _save(home, lang, title, source, text):
     return dict(file=os.path.basename(path), title=title, lang=lang, source=source, chars=len(text))
 
 
-def learn_search(query, lang="ar", limit=3, home=HERE):
-    """Search Wikipedia in `lang` and store the plain text of the top `limit` articles."""
+def remember(doc, home=HERE):
+    """Store a fetched document in the knowledge folder (used by the next training run and by chat memory)."""
+    return _save(home, doc["lang"], doc["title"], doc["url"], doc["text"])
+
+
+def fetch_wiki(query, lang="ar", limit=3):
+    """Search Wikipedia in `lang`; return the plain text of the top `limit` articles (nothing is saved)."""
     if lang not in LANGS:
         raise ValueError("lang must be ar or en")
     hits = _wiki(lang, dict(action="query", list="search", srsearch=query, srlimit=max(1, min(int(limit), 10))))
     titles = [h["title"] for h in hits.get("query", {}).get("search", [])]
-    saved = []
+    docs = []
     for t in titles:
         pages = _wiki(lang, dict(action="query", prop="extracts", explaintext=1, titles=t)).get("query", {}).get("pages", [])
         text = _clean((pages[0].get("extract") or "") if pages else "")
         if len(text) > 200:
-            saved.append(_save(home, lang, t, f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(t.replace(' ', '_'))}", text))
-    return saved
+            docs.append(dict(title=t, lang=lang, text=text,
+                             url=f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(t.replace(' ', '_'))}"))
+    return docs
+
+
+def learn_search(query, lang="ar", limit=3, home=HERE):
+    """Search Wikipedia in `lang` and store the plain text of the top `limit` articles."""
+    return [remember(d, home) for d in fetch_wiki(query, lang, limit)]
 
 
 class _Text(HTMLParser):
@@ -110,6 +121,11 @@ def _public_host(host):
 
 
 def learn_url(url, home=HERE):
+    return [remember(fetch_url(url), home)]
+
+
+def fetch_url(url):
+    """Fetch a public web page and return {title, lang, text, url} (nothing is saved)."""
     u = urllib.parse.urlparse(url)
     if u.scheme not in ("http", "https") or not u.hostname:
         raise ValueError("Only http(s) URLs are allowed")
@@ -127,7 +143,7 @@ def learn_url(url, home=HERE):
     if len(text) < 200:
         raise ValueError("Not enough readable text on that page")
     lang = "ar" if len(re.findall(r"[؀-ۿ]", text)) > len(text) * 0.2 else "en"
-    return [_save(home, lang, title, url, text)]
+    return dict(title=title, lang=lang, text=text, url=url)
 
 
 def load_sources(home=HERE):
