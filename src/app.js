@@ -1,7 +1,7 @@
 'use strict';
 const path = require('path');
 const express = require('express');
-const { Registry } = require('@maxmind-ai/providers');
+const { Registry, registerAdapter } = require('@maxmind-ai/providers');
 const { openDb } = require('./db');
 const { createVault } = require('./crypto');
 const { createAuth } = require('./services/auth');
@@ -11,6 +11,7 @@ const { createMemory } = require('./services/memory');
 const { createFiles } = require('./services/files');
 const { createEngine } = require('./services/engine');
 const { createInsights } = require('./services/insights');
+const { createTrainer } = require('./services/trainer');
 const { buildRoutes } = require('./routes');
 const { errorHandler, limiter } = require('./http');
 
@@ -20,6 +21,8 @@ function createApp(cfg) {
   const vault = createVault(cfg.encKey);
   const registry = new Registry({ mock: cfg.mock, configDir: path.join(cfg.root, 'config', 'providers') });
   const ctx = { cfg, db, vault, registry };
+  // MaxCoder: MAXMIND's own local model. Registered as a provider so it can be used like any other model.
+  ctx.trainer = createTrainer(ctx); registerAdapter('maxcoder', ctx.trainer.adapter); registry.register(ctx.trainer.providerDef);
   ctx.auth = createAuth(ctx); ctx.auth.seedDefaultUser();
   ctx.connections = createConnections(ctx); ctx.chats = createChats(ctx); ctx.memory = createMemory(ctx); ctx.files = createFiles(ctx);
   ctx.engine = createEngine(ctx); ctx.insights = createInsights(ctx);
@@ -40,6 +43,6 @@ function createApp(cfg) {
   app.use(errorHandler(cfg.isProd));
   let timer = null;
   const startBackground = () => { timer = setInterval(() => ctx.connections.refreshStale().catch(() => {}), 5 * 60000); timer.unref(); };
-  return { app, ctx, startBackground, close: () => { if (timer) clearInterval(timer); db.close(); } };
+  return { app, ctx, startBackground, close: () => { if (timer) clearInterval(timer); ctx.trainer.stop(); db.close(); } };
 }
 module.exports = { createApp };
