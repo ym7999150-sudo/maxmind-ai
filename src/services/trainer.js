@@ -14,6 +14,7 @@ const { MaxMindError, ProviderError } = require('@maxmind-ai/core');
 const { UNKNOWN_CAPS } = require('@maxmind-ai/providers');
 
 const MODEL_ID = 'maxcoder-7m';
+const CHAT_ID = 'maxcoder-chat';
 const LOCAL_KEY = 'maxcoder-local';
 
 function createTrainer(ctx) {
@@ -80,15 +81,26 @@ function createTrainer(ctx) {
     const code = looksLikeCode(last);
     return { text: code ? last.replace(/\s+$/, '') + '\n' : last.trim() + ' ', code, lang: 'python' };
   }
+  const CAPS = { ...UNKNOWN_CAPS(), chat: true, vision: false, streaming: true, toolCalling: false, embeddings: false, imageGeneration: false, audioInput: false, audioOutput: false, structuredOutput: false };
+  const FREE = { inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: null, imagePerUnit: null, source: 'local (free)' };
+  /** Two modes of the same AI: Coder (the trained model continues code) and Chat (talks, answers from memory or the web). */
   const listModels = asProvider(async (c) => {
     checkKey(c); const s = await call('GET', '/status');
-    return [{ modelId: MODEL_ID, name: `MaxCoder 7M — Arabic + code (local${s.ready ? '' : ', not trained yet'})`, kind: 'chat', kindSource: 'local', owner: 'maxmind',
-      capabilities: { ...UNKNOWN_CAPS(), chat: true, vision: false, streaming: true, toolCalling: false, embeddings: false, imageGeneration: false, audioInput: false, audioOutput: false, structuredOutput: false },
-      contextWindow: s.block_size || 256, inputModalities: ['text'], outputModalities: ['text'], pricing: { inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: null, imagePerUnit: null, source: 'local (free)' } }];
+    return [
+      { modelId: CHAT_ID, name: 'MaxCoder · Chat (talks + web search, Arabic/English)', kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: 2000, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE },
+      { modelId: MODEL_ID, name: `MaxCoder · Coder 7M (code completion${s.ready ? '' : ', not trained yet'})`, kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: s.block_size || 256, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE }
+    ];
   });
+  const lastText = (req) => flat(req.messages[req.messages.length - 1] || { content: '' });
   const chat = asProvider(async (c, req) => {
     checkKey(c);
-    const health = /^Reply with the single word/.test(flat(req.messages[req.messages.length - 1] || { content: '' }));
+    const last = lastText(req); const health = /^Reply with the single word/.test(last);
+    if (req.model === CHAT_ID) {
+      if (health) return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } };
+      const r = await call('POST', '/chat', { message: last }, 120000);
+      const n = Math.ceil(last.length / 4), m = Math.ceil(r.answer.length / 4);
+      return { content: r.answer, finishReason: 'stop', usage: { input: n, output: m, total: n + m, estimated: true } };
+    }
     const p = health ? { text: 'def ', code: true } : promptOf(req);
     const r = await call('POST', '/generate', { prompt: p.text, max_new_tokens: health ? 8 : Math.min(req.maxTokens || 400, 500), temperature: req.temperature ?? 0.7, top_k: 20 }, 120000);
     const content = health ? 'ok' : p.code ? '```' + p.lang + '\n' + r.prompt + r.completion + '\n```' : r.prompt + r.completion;
@@ -98,12 +110,18 @@ function createTrainer(ctx) {
     id: 'maxcoder', listModels, chat,
     validateKey: async (c) => { const models = await listModels(c); return { valid: true, modelCount: models.length, models }; },
     streamChat: async (c, req, onDelta) => { const r = await chat(c, req); for (const w of r.content.split(/(\s+)/)) if (w) onDelta(w); return r; },
-    healthCheck: async (c) => { const t0 = Date.now(); try { checkKey(c); const s = await call('GET', '/status'); return s.ready ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: 409, error: 'MaxCoder is not trained yet' }; } catch (e) { return { state: e.kind === 'AUTH_FAILED' ? 'AUTH_FAILED' : 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: e.httpStatus || null, error: e.message }; } },
+    healthCheck: async (c, modelId) => {
+      const t0 = Date.now();
+      try {
+        checkKey(c); const s = await call('GET', '/status'); const ok = modelId === CHAT_ID || s.ready;
+        return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: 409, error: 'MaxCoder Coder is not trained yet' };
+      } catch (e) { return { state: e.kind === 'AUTH_FAILED' ? 'AUTH_FAILED' : 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: e.httpStatus || null, error: e.message }; }
+    },
     getCapabilities: async () => ({ source: 'local' })
   };
   const providerDef = { id: 'maxcoder', name: 'MaxCoder (local model)', website: null, apiBaseUrl: base, documentationUrl: null, apiKeyUrl: null,
     adapter: 'maxcoder', authenticationMethod: 'local', classification: 'FREE', tags: ['local', 'maxmind'], keyPatterns: [`^${LOCAL_KEY}$`], hintPriority: 9, modelDiscoveryMethod: 'local service' };
 
-  return { call, serviceInfo, startProcess, stop, adapter, providerDef, MODEL_ID, LOCAL_KEY };
+  return { call, serviceInfo, startProcess, stop, adapter, providerDef, MODEL_ID, CHAT_ID, LOCAL_KEY };
 }
 module.exports = { createTrainer };
