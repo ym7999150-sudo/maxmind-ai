@@ -26,6 +26,7 @@ from model import GPT, GPTConfig  # noqa: E402
 import prepare_data  # noqa: E402
 import web_learn  # noqa: E402
 import chat_mode  # noqa: E402
+import image_gen  # noqa: E402
 
 HOME = os.environ.get("MAXCODER_HOME", HERE)
 TOKEN = os.environ.get("MAXCODER_TOKEN", "")
@@ -295,7 +296,7 @@ def status():
                 tok_per_s=S["tok_per_s"] if S["running"] else 0, last_loss=S["last_loss"], device=DEVICE, cores=CORES,
                 light_threads=LIGHT_THREADS, has_ckpt=os.path.exists(ckpt_path(cur_id)),
                 ready=any(m["ready"] for m in models), vocab=VOCAB, tokenizer=TOKENIZER, block_size=cfg["block_size"],
-                ckpt_saved=cur["saved_at"], repo=REPO, model_id=cur_id,
+                ckpt_saved=cur["saved_at"], repo=REPO, model_id=cur_id, image=image_gen.info(),
                 knowledge=dict(docs=len(docs), ar=sum(d["lang"] == "ar" for d in docs),
                                en=sum(d["lang"] == "en" for d in docs), bytes=sum(d["bytes"] for d in docs),
                                items=docs[-200:]))
@@ -392,6 +393,24 @@ def chat(body):
         return 502, dict(error="WEB_FAILED", message=f"Could not reach the web: {e}")
 
 
+def image(body):
+    """Local Stable Diffusion (SD-Turbo). Uses half the cores only for the seconds it draws, at low priority."""
+    if not image_gen.libs_ok():
+        return 503, dict(error="IMAGE_UNAVAILABLE", message="Install the image libraries: pip install diffusers transformers accelerate")
+    if not image_gen.downloaded():
+        return 503, dict(error="IMAGE_UNAVAILABLE", message="Stable Diffusion is not downloaded yet: python trainer/image_gen.py --download")
+    try:
+        b64, secs = image_gen.generate_b64(str(body.get("prompt") or ""), steps=body.get("steps"),
+                                           size=int(body.get("size") or 512), seed=body.get("seed"), threads=max(LIGHT_THREADS, CORES // 2))
+        log(f"Image drawn in {secs:.1f}s")
+        return 200, dict(b64=b64, seconds=round(secs, 1), model="Stable Diffusion (SD-Turbo, local)",
+                         note="Prompts work best in English" if image_gen.is_arabic(str(body.get("prompt") or "")) else None)
+    except ValueError as e:
+        return 400, dict(error="BAD_REQUEST", message=str(e))
+    except Exception as e:
+        return 500, dict(error="IMAGE_FAILED", message=repr(e))
+
+
 def forget(body):
     f = str(body.get("file") or "")
     if not re.fullmatch(r"(ar|en)-[0-9a-f]{12}\.txt", f):
@@ -484,7 +503,7 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return self._send(400, dict(error="BAD_JSON"))
-        routes = {"/train/start": start, "/generate": generate, "/chat": chat, "/learn": learn, "/knowledge/forget": forget, "/pull": pull}
+        routes = {"/train/start": start, "/generate": generate, "/chat": chat, "/image": image, "/learn": learn, "/knowledge/forget": forget, "/pull": pull}
         if self.path == "/train/stop":
             S["stop"] = True
             return self._send(200, dict(ok=True))

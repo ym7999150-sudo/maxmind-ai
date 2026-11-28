@@ -15,6 +15,7 @@ const { UNKNOWN_CAPS } = require('@maxmind-ai/providers');
 
 const MODEL_ID = 'maxcoder-7m';
 const CHAT_ID = 'maxcoder-chat';
+const IMAGE_ID = 'sd-turbo-local';
 const LOCAL_KEY = 'maxcoder-local';
 
 function createTrainer(ctx) {
@@ -101,7 +102,8 @@ function createTrainer(ctx) {
   const listModels = asProvider(async (c) => {
     checkKey(c); const s = await call('GET', '/status');
     const one = (modelId, name, ctxLen) => ({ modelId, name, kind: 'chat', kindSource: 'local', owner: 'maxmind', capabilities: CAPS, contextWindow: ctxLen, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE });
-    return [one(CHAT_ID, 'MaxCoder · Chat (agent team: talks, learns, searches the web)', 2000),
+    const img = s.image && s.image.downloaded ? [{ ...one(IMAGE_ID, 'Stable Diffusion · SD-Turbo (local images)', 77), kind: 'image', capabilities: { ...CAPS, chat: false, imageGeneration: true, streaming: false }, outputModalities: ['image'] }] : [];
+    return [one(CHAT_ID, 'MaxCoder · Chat (agent team: talks, learns, searches the web)', 2000), ...img,
       ...(s.family || []).map((m) => one(m.id, `${m.title}${m.ready ? '' : ' (not trained yet)'}`, s.block_size || 256))];
   });
   const lastText = (req) => flat(req.messages[req.messages.length - 1] || { content: '' });
@@ -128,11 +130,12 @@ function createTrainer(ctx) {
       const t0 = Date.now();
       try {
         checkKey(c); const s = await call('GET', '/status');
-        const ok = modelId === CHAT_ID || !!(s.family || []).find((m) => m.id === modelId && m.ready);
+        const ok = modelId === CHAT_ID || (modelId === IMAGE_ID && s.image && s.image.downloaded) || !!(s.family || []).find((m) => m.id === modelId && m.ready);
         return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: 409, error: 'This MaxCoder model is not trained/downloaded yet' };
       } catch (e) { return { state: e.kind === 'AUTH_FAILED' ? 'AUTH_FAILED' : 'UNAVAILABLE', latencyMs: Date.now() - t0, httpStatus: e.httpStatus || null, error: e.message }; }
     },
-    getCapabilities: async () => ({ source: 'local' })
+    getCapabilities: async () => ({ source: 'local' }),
+    generateImage: asProvider(async (c, { prompt }) => { checkKey(c); const r = await call('POST', '/image', { prompt }, 600000); return { b64: r.b64, url: null }; })
   };
   const providerDef = { id: 'maxcoder', name: 'MaxCoder (local model)', website: null, apiBaseUrl: base, documentationUrl: null, apiKeyUrl: null,
     adapter: 'maxcoder', authenticationMethod: 'local', classification: 'FREE', tags: ['local', 'maxmind'], keyPatterns: [`^${LOCAL_KEY}$`], hintPriority: 9, modelDiscoveryMethod: 'local service' };

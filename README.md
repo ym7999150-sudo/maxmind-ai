@@ -35,6 +35,11 @@ npm start            # creates .env with fresh random secrets on first run, then
 - Terminal: `python trainer/service.py --list` · `python trainer/service.py --train --resume model=maxmind-10m max_minutes=60` · `python trainer/chat_mode.py "مين هو ابن سينا"`.
 - Honest limits: at 5–20M parameters the Coder models learn the *style* of code and Arabic text, not reasoning; the agent team makes answers accurate by quoting sources, but it does not reason like a large model. For that, MAXMIND's router uses your connected providers.
 
+### Images and automatic fallback / الصور والبديل التلقائي
+- **Local images (Stable Diffusion SD-Turbo):** the image button in Chat always works. If no connected provider can draw, MAXMIND draws locally with SD-Turbo (1–4 steps, 512×512; a few seconds on GPU, ~10–60 s on CPU). Setup once: `pip install diffusers transformers accelerate` then `python trainer/image_gen.py --download` (~2.6 GB into `trainer/models/`). Model license: Stability AI Community License (free for personal/non-commercial use). Prompts work best in English.
+- **No working API? MaxCoder answers.** If no model is eligible, or every model fails (Auto/Smart modes), the MaxCoder chat agent team answers locally and the request details say so.
+- **الصور:** لو مفيش مزوّد بيرسم، MAXMIND بيرسم محليًا بـ SD-Turbo. **ولو مفيش API شغال**، MaxCoder هو اللي بيرد.
+
 ## Security / الأمان
 Keys: AES-256-GCM at rest, server-side only, masked in the UI, never in responses/logs/URLs (tested). scrypt password hashing, HTTP-only SameSite=Strict session cookie, CSRF token, rate limiting, per-user isolation, strict CSP, upload content sniffing, audit log. Credentials are sent only over HTTPS (loopback `http` only when `ALLOW_INSECURE_LOCAL=1`, non-production).
 

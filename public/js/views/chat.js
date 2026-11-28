@@ -31,7 +31,7 @@ export async function renderChat(root) {
   wrap.addEventListener('dragover', (e) => { e.preventDefault(); composerEl.classList.add('drop'); }); wrap.addEventListener('dragleave', () => composerEl.classList.remove('drop'));
   wrap.addEventListener('drop', (e) => { e.preventDefault(); composerEl.classList.remove('drop'); upload([...e.dataTransfer.files]); });
   listEl.addEventListener('click', onListClick);
-  GET('/models').then(({ models }) => { canImage = models.some((m) => m.profile.enabled && m.connectionStatus === 'VALID' && (m.capabilities.imageGeneration === true || m.profile.capabilityOverrides.imageGeneration)); imgBtn.hidden = !canImage; }).catch(() => {});
+  GET('/models').then(({ models }) => { canImage = true; imgBtn.hidden = false; /* local Stable Diffusion is the fallback when no API model can draw */ }).catch(() => {});
   renderList(); renderAtts();
   window.__mmCritical = () => critical.checked;
 }

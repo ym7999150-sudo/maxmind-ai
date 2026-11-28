@@ -40,7 +40,7 @@ function fakeProvider({ keys = ['good-key'], models = ['m-a', 'm-b'], failChat =
 }
 
 async function startApp(overrides = {}) {
-  const cfg = loadEnv({ overrides: { DATABASE_URL: ':memory:', ALLOW_INSECURE_LOCAL: '1', UPLOAD_DIR: require('os').tmpdir() + '/mm-test-' + crypto.randomBytes(4).toString('hex'), ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), AUTH_SECRET: crypto.randomBytes(40).toString('base64url'), ...overrides } });
+  const cfg = loadEnv({ overrides: { DATABASE_URL: ':memory:', ALLOW_INSECURE_LOCAL: '1', MAXCODER_FALLBACK: '0', UPLOAD_DIR: require('os').tmpdir() + '/mm-test-' + crypto.randomBytes(4).toString('hex'), ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), AUTH_SECRET: crypto.randomBytes(40).toString('base64url'), ...overrides } });
   const a = createApp(cfg);
   const server = await new Promise((r) => { const s = a.app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;

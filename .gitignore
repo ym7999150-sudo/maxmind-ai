@@ -4,3 +4,4 @@ data/
 *.tgz
 trainer/out/
 trainer/__pycache__/
+trainer/models/
