@@ -22,6 +22,16 @@ npm start            # creates .env with fresh random secrets on first run, then
 4. **Chat**: Auto / Smart Team / Manual / Team. Simple → 1 model; medium → 1 (+ optional review); complex → specialists + cross-review + synthesis; critical → up to your maximum. Each answer shows *Request details* (models, tokens measured by the provider, cache, latency, why).
 5. The router can **only** choose models that are *enabled + healthy + valid key + capable*. If none qualifies you get a clear message. Manual/Team selections are never silently replaced.
 
+## MaxCoder — MAXMIND's own model: Arabic + code / نموذج MAXMIND الخاص: عربي + برمجة
+**EN:** A ~7.5M-parameter GPT ([nanoGPT](https://github.com/karpathy/nanoGPT) architecture, UTF-8 byte tokenizer) trained on Python code plus Arabic and English text it learns from the web. Page **🏋️ MaxCoder Training**: settings, start/stop/resume, live loss curve, playground, **learn from the web** (Arabic/English Wikipedia search or any article URL) and **cloud training**. Add it under **Providers** with the key `maxcoder-local` to use it in Chat (free, offline).
+**AR:** نموذج GPT بحجم ~7.5 مليون باراميتر يتدرّب على كود Python ونصوص عربية وإنجليزية يتعلّمها من الويب. صفحة **🏋️ تدريب MaxCoder** فيها الإعدادات والتدريب ومنحنى الخسارة والتجربة و**التعلّم من الويب** و**التدريب السحابي**. أضفه من **المزوّدون** بالمفتاح `maxcoder-local` لاستخدامه في الدردشة.
+
+- **Cloud training (no load on your computer):** GitHub → Actions → *MaxCoder training* → Run workflow (free on public repos, up to ~6 h per run). Each run restores the previous model and web knowledge from the `maxcoder-latest` release, learns the topics in [`trainer/sources.json`](trainer/sources.json), trains, and publishes back. Then click **Download latest model from GitHub** in the app.
+- **Light mode:** locally the service runs at below-normal priority and uses a quarter of the CPU cores (`MAXCODER_THREADS`, or the *threads* setting).
+- Needs Python 3 with `pip install -r trainer/requirements.txt` (`PYTHON_BIN`, `MAXCODER_PORT`, `MAXCODER_REPO` in `.env`). The service binds to 127.0.0.1 and needs a random per-process token; web fetching refuses local/private addresses.
+- Terminal: `python trainer/web_learn.py --search "خوارزمية" --lang ar` · `python trainer/service.py --train --resume max_minutes=60`.
+- Honest limits: at this size MaxCoder learns the *style* of Arabic text and Python code (useful for completion experiments and learning how LLMs are trained), not reasoning. For strong answers MAXMIND's router uses your connected providers; MaxCoder is the model you own and train.
+
 ## Security / الأمان
 Keys: AES-256-GCM at rest, server-side only, masked in the UI, never in responses/logs/URLs (tested). scrypt password hashing, HTTP-only SameSite=Strict session cookie, CSRF token, rate limiting, per-user isolation, strict CSP, upload content sniffing, audit log. Credentials are sent only over HTTPS (loopback `http` only when `ALLOW_INSECURE_LOCAL=1`, non-production).
 

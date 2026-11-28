@@ -8,9 +8,10 @@ import { renderMap } from './views/map.js';
 import { renderMonitor, stopMonitor } from './views/monitor.js';
 import { renderMemory } from './views/memory.js';
 import { renderSettings } from './views/settings.js';
+import { renderTrain, stopTrain } from './views/train.js';
 
 const root = $('#root');
-const VIEWS = [['chat', '💬'], ['providers', '🔌'], ['models', '🧩'], ['team', '👥'], ['map', '🕸️'], ['monitor', '📈'], ['memory', '🧠'], ['settings', '⚙️']];
+const VIEWS = [['chat', '💬'], ['providers', '🔌'], ['models', '🧩'], ['team', '👥'], ['map', '🕸️'], ['monitor', '📈'], ['memory', '🧠'], ['train', '🏋️'], ['settings', '⚙️']];
 let chatsBox, content, titleEl, chatQuery = '', showArchived = false;
 
 window.addEventListener('mm:unauth', () => { if (state.user) { state.user = null; boot(); } });
@@ -67,11 +68,11 @@ function renameChat(c) { const i = h('input', { type: 'text', value: c.title, ma
 function exportChat(c) { const m = modal({ title: t('chat.export'), body: h('div', { class: 'row' }, h('button', { class: 'btn', onclick: guard(async () => { await downloadAuthed(`/chats/${c.id}/export?format=markdown`, 'chat.md'); m.close(); }) }, 'Markdown (.md)'), h('button', { class: 'btn', onclick: guard(async () => { await downloadAuthed(`/chats/${c.id}/export?format=json`, 'chat.json'); m.close(); }) }, 'JSON')) }); }
 
 async function show(view, preset) {
-  if (!VIEWS.some(([v]) => v === view)) view = 'chat'; state.view = view; stopMonitor();
+  if (!VIEWS.some(([v]) => v === view)) view = 'chat'; state.view = view; stopMonitor(); stopTrain();
   document.querySelectorAll('.nav button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.view === view) || (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   document.querySelectorAll('.nav button').forEach((b) => { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   titleEl.textContent = t('nav.' + view); clear(content); content.style.padding = '';
-  const r = { chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), settings: () => renderSettings(content, { rerender: shell }) }[view];
+  const r = { chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }) }[view];
   await r();
 }
 boot();

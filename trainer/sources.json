@@ -1,0 +1,18 @@
+{
+  "_comment": "Topics MaxCoder learns from the web on every cloud training run. Add Arabic (ar) or English (en) Wikipedia search terms, or full article URLs.",
+  "topics": {
+    "ar": [
+      "بايثون لغة برمجة", "برمجة الحاسوب", "خوارزمية", "هيكل بيانات", "جافا سكريبت", "قاعدة بيانات",
+      "لغة الاستعلامات البنيوية", "البرمجة كائنية التوجه", "تعلم الآلة", "شبكة عصبونية اصطناعية",
+      "ذكاء اصطناعي", "نظام تشغيل", "لينكس", "خوارزمية ترتيب", "تعاود", "مترجم برمجي",
+      "اللغة العربية", "نحو عربي", "الصرف العربي", "الأدب العربي", "الإنترنت", "أمن الحاسوب"
+    ],
+    "en": [
+      "Python (programming language)", "Algorithm", "Data structure", "JavaScript", "SQL",
+      "Object-oriented programming", "Recursion (computer science)", "Sorting algorithm",
+      "Machine learning", "Transformer (deep learning architecture)", "Git", "Linux",
+      "Hash table", "Binary search algorithm", "Regular expression", "HTTP"
+    ]
+  },
+  "urls": []
+}

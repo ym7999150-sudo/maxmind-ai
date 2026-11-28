@@ -56,6 +56,36 @@ function buildRoutes(ctx) {
   api.post('/connections/:id/test', limiter({ windowMs: 60000, max: 6, key: (q) => q.userId }), wrap(async (req, res) => res.json(await connections.testConnection(req.userId, req.params.id, { onlyEnabled: req.body && req.body.onlyEnabled === true, ip: req.ip }))));
   api.delete('/connections/:id', wrap((req, res) => res.json(connections.remove(req.userId, req.params.id, req.ip))));
 
+  // ---- MaxCoder local model: training + playground (proxied to trainer/service.py on 127.0.0.1)
+  const { trainer } = ctx;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const TRAIN_KEYS = ['n_layer', 'n_head', 'n_embd', 'block_size', 'dropout', 'batch_size', 'max_iters', 'learning_rate', 'min_lr', 'warmup_iters', 'eval_interval', 'eval_iters', 'weight_decay', 'threads', 'max_minutes'];
+  api.get('/trainer/status', wrap(async (req, res) => {
+    const service = trainer.serviceInfo();
+    if (!service.running && req.query.start !== '1') return res.json({ service, status: null });
+    res.json({ service: trainer.serviceInfo(), status: await trainer.call('GET', '/status', null, 30000) });
+  }));
+  api.post('/trainer/start', wrap(async (req, res) => {
+    const b = req.body || {}; const c = {}; for (const k of TRAIN_KEYS) if (num((b.cfg || {})[k]) !== undefined) c[k] = b.cfg[k];
+    const out = await trainer.call('POST', '/train/start', { cfg: c, resume: b.resume === true });
+    audit(db, req.userId, 'maxcoder_training_started', { resume: b.resume === true, cfg: c }, req.ip); res.json(out);
+  }));
+  api.post('/trainer/stop', wrap(async (req, res) => res.json(await trainer.call('POST', '/train/stop', {}))));
+  api.post('/trainer/generate', limiter({ windowMs: 60000, max: 30, key: (q) => q.userId }), wrap(async (req, res) => {
+    const b = req.body || {};
+    res.json(await trainer.call('POST', '/generate', { prompt: str(b.prompt, 4000), max_new_tokens: num(b.maxTokens) ?? 400, temperature: num(b.temperature) ?? 0.7, top_k: num(b.topK) ?? 20 }, 120000));
+  }));
+
+  api.post('/trainer/learn', limiter({ windowMs: 60000, max: 20, key: (q) => q.userId }), wrap(async (req, res) => {
+    const b = req.body || {}; const lang = b.lang === 'en' ? 'en' : 'ar';
+    const out = await trainer.call('POST', '/learn', { query: str(b.query, 200) || undefined, url: str(b.url, 2000) || undefined, sources: b.sources === true || undefined, lang, limit: Math.max(1, Math.min(num(b.limit) ?? 3, 10)) }, 600000);
+    audit(db, req.userId, 'maxcoder_learned', { query: str(b.query, 200), url: str(b.url, 300), sources: b.sources === true, saved: out.saved.length }, req.ip); res.json(out);
+  }));
+  api.post('/trainer/forget', wrap(async (req, res) => res.json(await trainer.call('POST', '/knowledge/forget', { file: str((req.body || {}).file, 40) }))));
+  api.post('/trainer/pull', limiter({ windowMs: 60000, max: 4, key: (q) => q.userId }), wrap(async (req, res) => {
+    const out = await trainer.call('POST', '/pull', {}, 900000); audit(db, req.userId, 'maxcoder_pulled', { iter: out.iter }, req.ip); res.json(out);
+  }));
+
   // ---- models / profiles / agents
   api.get('/models', wrap((req, res) => res.json({ models: connections.listModels(req.userId, req.query.connectionId ? String(req.query.connectionId) : null) })));
   api.patch('/models/:key', wrap((req, res) => res.json(connections.updateProfile(req.userId, req.params.key, req.body || {}, req.ip))));

@@ -1,0 +1,94 @@
+# MaxCoder cloud training — runs on GitHub's servers so it never uses your computer.
+# Each run: restores the previous model + web knowledge from the "maxcoder-latest" release, learns the web topics in
+# trainer/sources.json (Arabic + English Wikipedia), trains within the time budget, and publishes the result back to
+# the release. In MAXMIND: MaxCoder Training → "Download latest model from GitHub".
+name: MaxCoder training
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: "Training time budget in minutes (GitHub stops jobs at 360)"
+        default: "300"
+      max_iters:
+        description: "Upper bound on total training steps"
+        default: "100000"
+      resume:
+        description: "Continue from the last published model"
+        type: boolean
+        default: true
+  # Uncomment to keep learning automatically every week:
+  # schedule:
+  #   - cron: "0 2 * * 0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: maxcoder-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: maxcoder-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: trainer/requirements.txt
+
+      - name: Install CPU PyTorch
+        run: pip install --index-url https://download.pytorch.org/whl/cpu -r trainer/requirements.txt
+
+      - name: Restore previous model and web knowledge
+        run: |
+          mkdir -p trainer/out trainer/data/web
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "${{ inputs.resume }}" != "false" ]; then gh release download "$TAG" -p ckpt.pt -D trainer/out || true; fi
+            gh release download "$TAG" -p web-knowledge.tar.gz -D . && tar -xzf web-knowledge.tar.gz -C trainer/data/web || true
+          fi
+          ls -la trainer/out trainer/data/web | head -20
+
+      - name: Learn from the web (Arabic + English)
+        run: python trainer/web_learn.py --from-sources --per-topic 2
+
+      - name: Train
+        run: |
+          RESUME=""; [ "${{ inputs.resume }}" != "false" ] && RESUME="--resume"
+          python -u trainer/service.py --train $RESUME --no-nice \
+            threads=$(nproc) max_minutes=${{ inputs.max_minutes || '300' }} max_iters=${{ inputs.max_iters || '100000' }}
+
+      - name: Smoke-test the model
+        run: |
+          python - <<'EOF'
+          import sys; sys.path.insert(0, "trainer")
+          import service
+          for p in ["def fibonacci(n):\n", "اللغة العربية "]:
+              code, r = service.generate({"prompt": p, "max_new_tokens": 160})
+              print("=" * 60); print(r.get("text", r))
+          EOF
+
+      - name: Publish to the maxcoder-latest release
+        if: always()
+        run: |
+          [ -f trainer/out/ckpt.pt ] || { echo "no checkpoint produced"; exit 1; }
+          tar -czf web-knowledge.tar.gz -C trainer/data/web .
+          python - > notes.md <<'EOF'
+          import torch, json
+          c = torch.load("trainer/out/ckpt.pt", map_location="cpu", weights_only=False)
+          h = c["history"][-1] if c["history"] else {}
+          print(f"**MaxCoder** — step {c['iter']}, train loss {h.get('train', 0):.3f}, val loss {h.get('val', 0):.3f}\n")
+          print("Corpus: `" + json.dumps(c.get("corpus")) + "`\n")
+          print("Download it in MAXMIND → MaxCoder Training → *Download latest model from GitHub*.")
+          EOF
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MaxCoder (latest cloud-trained model)" --notes "Created by the MaxCoder training workflow." --latest=false
+          gh release upload "$TAG" trainer/out/ckpt.pt web-knowledge.tar.gz --clobber
+          gh release edit "$TAG" --notes-file notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
