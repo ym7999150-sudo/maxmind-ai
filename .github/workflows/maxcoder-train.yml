@@ -1,20 +1,23 @@
-# MaxCoder cloud training — runs on GitHub's servers so it never uses your computer.
-# Each run: restores the previous model + web knowledge from the "maxcoder-latest" release, learns the web topics in
-# trainer/sources.json (Arabic + English Wikipedia), trains within the time budget, and publishes the result back to
-# the release. In MAXMIND: MaxCoder Training → "Download latest model from GitHub".
+# MaxCoder cloud training: trains the whole model family on GitHub's servers, so it never uses your computer.
+# Every model gets its own job (they run in parallel). Each job restores its previous checkpoint and the shared web
+# knowledge from the "maxcoder-latest" release, learns the topics in trainer/sources.json (Arabic + English Wikipedia),
+# trains within the time budget, and publishes its checkpoint back to the release.
+# In MAXMIND: MaxCoder page -> "Download models from GitHub". The models then run locally only when you use them.
 name: MaxCoder training
 
 on:
   workflow_dispatch:
     inputs:
+      models:
+        description: "Which model(s) to train"
+        type: choice
+        default: all
+        options: [all, maxcoder-5m-code, maxarabic-5m, maxcoder-7m, maxmind-10m, maxmind-20m]
       max_minutes:
-        description: "Training time budget in minutes (GitHub stops jobs at 360)"
+        description: "Training time budget per model, in minutes (GitHub stops jobs at 360)"
         default: "300"
-      max_iters:
-        description: "Upper bound on total training steps"
-        default: "100000"
       resume:
-        description: "Continue from the last published model"
+        description: "Continue from the last published checkpoints"
         type: boolean
         default: true
   # Uncomment to keep learning automatically every week:
@@ -28,13 +31,42 @@ concurrency:
   group: maxcoder-train
   cancel-in-progress: false
 
+env:
+  TAG: maxcoder-latest
+
 jobs:
-  train:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    outputs:
+      models: ${{ steps.pick.outputs.models }}
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: maxcoder-latest
+    steps:
+      - id: pick
+        run: |
+          M="${{ inputs.models || 'all' }}"
+          if [ "$M" = "all" ]; then
+            echo 'models=["maxcoder-5m-code","maxarabic-5m","maxcoder-7m","maxmind-10m","maxmind-20m"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "models=[\"$M\"]" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Make sure the release exists
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "MaxCoder models (latest cloud-trained)" \
+              --notes "Created by the MaxCoder training workflow." --latest=false
+
+  train:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.prepare.outputs.models) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MODEL: ${{ matrix.model }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,48 +79,68 @@ jobs:
       - name: Install CPU PyTorch
         run: pip install --index-url https://download.pytorch.org/whl/cpu -r trainer/requirements.txt
 
-      - name: Restore previous model and web knowledge
+      - name: Restore previous checkpoint and web knowledge
         run: |
           mkdir -p trainer/out trainer/data/web
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            if [ "${{ inputs.resume }}" != "false" ]; then gh release download "$TAG" -p ckpt.pt -D trainer/out || true; fi
-            gh release download "$TAG" -p web-knowledge.tar.gz -D . && tar -xzf web-knowledge.tar.gz -C trainer/data/web || true
+          ASSET=$([ "$MODEL" = "maxcoder-7m" ] && echo ckpt.pt || echo "$MODEL.pt")
+          if [ "${{ inputs.resume }}" != "false" ]; then
+            gh release download "$TAG" -p "$ASSET" -D trainer/out || echo "no previous $ASSET"
           fi
-          ls -la trainer/out trainer/data/web | head -20
+          gh release download "$TAG" -p web-knowledge.tar.gz -D . && tar -xzf web-knowledge.tar.gz -C trainer/data/web || echo "no saved web knowledge yet"
+          ls -la trainer/out
 
       - name: Learn from the web (Arabic + English)
         run: python trainer/web_learn.py --from-sources --per-topic 2
 
-      - name: Train
+      - name: Train ${{ matrix.model }}
         run: |
           RESUME=""; [ "${{ inputs.resume }}" != "false" ] && RESUME="--resume"
-          python -u trainer/service.py --train $RESUME --no-nice \
-            threads=$(nproc) max_minutes=${{ inputs.max_minutes || '300' }} max_iters=${{ inputs.max_iters || '100000' }}
+          python -u trainer/service.py --train $RESUME --no-nice model=$MODEL \
+            threads=$(nproc) max_minutes=${{ inputs.max_minutes || '300' }} max_iters=1000000
 
-      - name: Smoke-test the model
+      - name: Smoke-test ${{ matrix.model }}
         run: |
           python - <<'EOF'
-          import sys; sys.path.insert(0, "trainer")
+          import os, sys; sys.path.insert(0, "trainer")
           import service
           for p in ["def fibonacci(n):\n", "اللغة العربية "]:
-              code, r = service.generate({"prompt": p, "max_new_tokens": 160})
+              code, r = service.generate({"prompt": p, "max_new_tokens": 160, "model": os.environ["MODEL"]})
               print("=" * 60); print(r.get("text", r))
           EOF
 
-      - name: Publish to the maxcoder-latest release
+      - name: Publish ${{ matrix.model }}
         if: always()
         run: |
-          [ -f trainer/out/ckpt.pt ] || { echo "no checkpoint produced"; exit 1; }
-          tar -czf web-knowledge.tar.gz -C trainer/data/web .
-          python - > notes.md <<'EOF'
-          import torch, json
-          c = torch.load("trainer/out/ckpt.pt", map_location="cpu", weights_only=False)
+          ASSET=$([ "$MODEL" = "maxcoder-7m" ] && echo ckpt.pt || echo "$MODEL.pt")
+          [ -f "trainer/out/$ASSET" ] || { echo "no checkpoint produced"; exit 1; }
+          gh release upload "$TAG" "trainer/out/$ASSET" --clobber
+          if [ "$MODEL" = "maxcoder-7m" ]; then
+            tar -czf web-knowledge.tar.gz -C trainer/data/web .
+            gh release upload "$TAG" web-knowledge.tar.gz --clobber
+          fi
+          python - >> "$GITHUB_STEP_SUMMARY" <<EOF
+          import torch
+          c = torch.load("trainer/out/$ASSET", map_location="cpu", weights_only=False)
           h = c["history"][-1] if c["history"] else {}
-          print(f"**MaxCoder** — step {c['iter']}, train loss {h.get('train', 0):.3f}, val loss {h.get('val', 0):.3f}\n")
-          print("Corpus: `" + json.dumps(c.get("corpus")) + "`\n")
-          print("Download it in MAXMIND → MaxCoder Training → *Download latest model from GitHub*.")
+          print(f"**$MODEL**: step {c['iter']}, train loss {h.get('train', 0):.3f}, val loss {h.get('val', 0):.3f}")
           EOF
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MaxCoder (latest cloud-trained model)" --notes "Created by the MaxCoder training workflow." --latest=false
-          gh release upload "$TAG" trainer/out/ckpt.pt web-knowledge.tar.gz --clobber
-          gh release edit "$TAG" --notes-file notes.md
-          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+  notes:
+    needs: train
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Update release notes
+        run: |
+          {
+            echo "**MaxCoder model family** (updated $(date -u '+%Y-%m-%d %H:%M UTC'))"
+            echo
+            echo "| Asset | Size |"
+            echo "|---|---|"
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "| \(.name) | \((.size/1048576*10|floor)/10) MB |"'
+            echo
+            echo "Download them in MAXMIND -> MaxCoder -> *Download models from GitHub*."
+          } > notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md

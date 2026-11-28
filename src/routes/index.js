@@ -67,13 +67,14 @@ function buildRoutes(ctx) {
   }));
   api.post('/trainer/start', wrap(async (req, res) => {
     const b = req.body || {}; const c = {}; for (const k of TRAIN_KEYS) if (num((b.cfg || {})[k]) !== undefined) c[k] = b.cfg[k];
+    if (b.cfg && typeof b.cfg.model === 'string') c.model = str(b.cfg.model, 40);
     const out = await trainer.call('POST', '/train/start', { cfg: c, resume: b.resume === true });
     audit(db, req.userId, 'maxcoder_training_started', { resume: b.resume === true, cfg: c }, req.ip); res.json(out);
   }));
   api.post('/trainer/stop', wrap(async (req, res) => res.json(await trainer.call('POST', '/train/stop', {}))));
   api.post('/trainer/generate', limiter({ windowMs: 60000, max: 30, key: (q) => q.userId }), wrap(async (req, res) => {
     const b = req.body || {};
-    res.json(await trainer.call('POST', '/generate', { prompt: str(b.prompt, 4000), max_new_tokens: num(b.maxTokens) ?? 400, temperature: num(b.temperature) ?? 0.7, top_k: num(b.topK) ?? 20 }, 120000));
+    res.json(await trainer.call('POST', '/generate', { model: str(b.model, 40) || undefined, prompt: str(b.prompt, 4000), max_new_tokens: num(b.maxTokens) ?? 400, temperature: num(b.temperature) ?? 0.7, top_k: num(b.topK) ?? 20 }, 120000));
   }));
 
   api.post('/trainer/learn', limiter({ windowMs: 60000, max: 20, key: (q) => q.userId }), wrap(async (req, res) => {
@@ -84,7 +85,17 @@ function buildRoutes(ctx) {
   api.post('/trainer/chat', limiter({ windowMs: 60000, max: 30, key: (q) => q.userId }), wrap(async (req, res) => res.json(await trainer.call('POST', '/chat', { message: str((req.body || {}).message, 2000), session: 'page-' + req.userId }, 120000))));
   api.post('/trainer/forget', wrap(async (req, res) => res.json(await trainer.call('POST', '/knowledge/forget', { file: str((req.body || {}).file, 40) }))));
   api.post('/trainer/pull', limiter({ windowMs: 60000, max: 4, key: (q) => q.userId }), wrap(async (req, res) => {
-    const out = await trainer.call('POST', '/pull', {}, 900000); audit(db, req.userId, 'maxcoder_pulled', { iter: out.iter }, req.ip); res.json(out);
+    const model = str((req.body || {}).model, 40) || 'all';
+    const out = await trainer.call('POST', '/pull', { model }, 1800000); audit(db, req.userId, 'maxcoder_pulled', { models: (out.models || []).map((m) => m.model) }, req.ip); res.json(out);
+  }));
+  // One click: add MaxCoder (chat agent team + every trained model) to this user's providers, enabled.
+  api.post('/trainer/connect', wrap(async (req, res) => {
+    const existing = connections.list(req.userId).find((c) => c.providerId === 'maxcoder');
+    if (existing) { await connections.testConnection(req.userId, existing.id, { ip: req.ip }); return res.json({ ok: true, connectionId: existing.id, existed: true }); }
+    const p = await connections.preview(req.userId, { apiKey: trainer.LOCAL_KEY, providerId: 'maxcoder' });
+    if (!p.ok) throw new MaxMindError('CONNECT_FAILED', p.error || 'Could not connect MaxCoder', { status: 502 });
+    const saved = await connections.save(req.userId, { pendingId: p.pendingId, name: 'MaxCoder', enableModelIds: p.models.map((m) => m.modelId), ip: req.ip });
+    res.json({ ok: true, connectionId: saved.id });
   }));
 
   // ---- models / profiles / agents
@@ -125,7 +136,7 @@ function buildRoutes(ctx) {
   api.post('/images/generate', wrap(async (req, res) => {
     const chatId = req.body.chatId ? str(req.body.chatId) : null; if (chatId) chats.own(req.userId, chatId);
     const out = await engine.generateImage(req.userId, { prompt: str(req.body.prompt, 4000), modelKey: req.body.modelKey ? str(req.body.modelKey) : null, chatId });
-    if (chatId) { engine.addMessage(chatId, 'user', '🎨 ' + str(req.body.prompt, 4000), null); engine.addMessage(chatId, 'assistant', out.attachmentId ? `![generated image](/api/files/${out.attachmentId})` : `[generated image](${out.url})`, { generatedBy: out.model }); }
+    if (chatId) { engine.addMessage(chatId, 'user', '[image] ' + str(req.body.prompt, 4000), null); engine.addMessage(chatId, 'assistant', out.attachmentId ? `![generated image](/api/files/${out.attachmentId})` : `[generated image](${out.url})`, { generatedBy: out.model }); }
     res.json(out);
   }));
   api.post('/voice/transcribe', big, wrap(async (req, res) => { const audio = Buffer.from(String(req.body.audioBase64 || ''), 'base64'); if (!audio.length || audio.length > 20 * 1048576) bad('Invalid audio'); res.json(await engine.transcribe(req.userId, { audio, mime: str(req.body.mime, 60) || 'audio/webm' })); }));

@@ -9,9 +9,10 @@ import { renderMonitor, stopMonitor } from './views/monitor.js';
 import { renderMemory } from './views/memory.js';
 import { renderSettings } from './views/settings.js';
 import { renderTrain, stopTrain } from './views/train.js';
+import { icon } from './icons.js';
 
 const root = $('#root');
-const VIEWS = [['chat', '💬'], ['providers', '🔌'], ['models', '🧩'], ['team', '👥'], ['map', '🕸️'], ['monitor', '📈'], ['memory', '🧠'], ['train', '🏋️'], ['settings', '⚙️']];
+const VIEWS = [['chat', 'chat'], ['providers', 'plug'], ['models', 'blocks'], ['team', 'users'], ['map', 'network'], ['monitor', 'chart'], ['memory', 'brain'], ['train', 'cpu'], ['settings', 'gear']];
 let chatsBox, content, titleEl, chatQuery = '', showArchived = false;
 
 window.addEventListener('mm:unauth', () => { if (state.user) { state.user = null; boot(); } });
@@ -44,14 +45,14 @@ function pwScreen() {
 
 function shell() {
   const side = h('aside', { class: 'side', id: 'side' }, brand(),
-    h('nav', { class: 'nav', 'aria-label': 'Main' }, VIEWS.map(([id, ico]) => h('button', { dataset: { view: id }, onclick: () => { location.hash = '#/' + id; $('#side').classList.remove('open'); } }, h('span', { 'aria-hidden': 'true' }, ico), t('nav.' + id)))),
+    h('nav', { class: 'nav', 'aria-label': 'Main' }, VIEWS.map(([id, ico]) => h('button', { dataset: { view: id }, onclick: () => { location.hash = '#/' + id; $('#side').classList.remove('open'); } }, icon(ico), t('nav.' + id)))),
     h('div', { class: 'chats' }, h('div', { class: 'row', style: { marginBottom: '8px' } }, h('button', { class: 'btn primary grow', onclick: () => { newChat(); location.hash = '#/chat'; show('chat'); } }, '＋ ' + t('chat.new'))),
       h('input', { type: 'search', placeholder: t('chat.search'), 'aria-label': t('chat.search'), oninput: (e) => { chatQuery = e.target.value; clearTimeout(shell.t); shell.t = setTimeout(loadChats, 250); } }),
       h('label', { class: 'row sm muted', style: { margin: '6px 0' } }, h('input', { type: 'checkbox', onchange: (e) => { showArchived = e.target.checked; loadChats(); } }), t('chat.showArchived')), chatsBox = h('div', { id: 'chatList' })),
     h('div', { class: 'row', style: { padding: '10px', borderTop: '1px solid var(--border)' } }, h('span', { class: 'muted sm grow' }, state.user.username), langSwitch(), h('button', { class: 'btn sm', onclick: async () => { await POST('/auth/logout', {}).catch(() => {}); state.user = null; loginScreen(); } }, t('auth.signOut'))));
   titleEl = h('h1'); content = h('div', { class: 'content', id: 'content' });
   clear(root).append(h('div', { class: 'app' }, side, h('div', { class: 'main' }, state.mockMode ? h('div', { class: 'banner', role: 'alert' }, 'DEVELOPMENT / MOCK MODE — ' + t('app.mockWarn')) : null,
-    h('div', { class: 'top' }, h('button', { class: 'btn sm ghost', id: 'menuBtn', 'aria-label': 'Menu', style: { display: matchMedia('(max-width:860px)').matches ? '' : 'none' }, onclick: () => $('#side').classList.toggle('open') }, '☰'), titleEl), content)));
+    h('div', { class: 'top' }, h('button', { class: 'btn sm ghost', id: 'menuBtn', 'aria-label': 'Menu', style: { display: matchMedia('(max-width:860px)').matches ? '' : 'none' }, onclick: () => $('#side').classList.toggle('open') }, icon('menu')), titleEl), content)));
   chatHooks.onChanged = loadChats; providersHooks.goModels = (connId) => { location.hash = '#/models'; show('models', { connectionId: connId }); };
   loadChats(); show(location.hash.replace('#/', '') || 'chat');
 }
@@ -60,8 +61,8 @@ async function loadChats() {
   if (!chatsBox) return; try { const d = await GET(`/chats?q=${encodeURIComponent(chatQuery)}${showArchived ? '&archived=1' : ''}`); clear(chatsBox);
     if (!d.chats.length) chatsBox.append(h('div', { class: 'muted sm', style: { padding: '8px' } }, t('chat.noChats')));
     for (const c of d.chats) { const item = h('div', { class: 'chat-item' + (c.id === state.chatId ? ' on' : ''), tabindex: 0, onclick: (e) => { if (e.target.closest('.acts')) return; location.hash = '#/chat'; show('chat').then(() => openChat(c.id)).then(loadChats); $('#side').classList.remove('open'); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target === item) item.click(); } },
-      c.pinned ? h('span', { 'aria-label': 'pinned' }, '📌') : null, h('span', { class: 't', dir: 'auto', title: c.title }, c.title),
-      h('span', { class: 'acts' }, [['✏️', t('common.rename'), () => renameChat(c)], [c.pinned ? '📍' : '📌', t('chat.pin'), async () => { await PATCH('/chats/' + c.id, { pinned: !c.pinned }); loadChats(); }], ['⬇️', t('chat.export'), () => exportChat(c)], [c.archived ? '📤' : '🗄️', t('chat.archive'), async () => { await PATCH('/chats/' + c.id, { archived: !c.archived }); if (state.chatId === c.id) newChat(); loadChats(); }], ['🗑️', t('common.delete'), async () => { if (await confirmDialog(t('chat.confirmDelete'))) { await DEL('/chats/' + c.id); if (state.chatId === c.id) newChat(); loadChats(); } }]].map(([ico, label, fn]) => h('button', { class: 'btn sm ghost', title: label, 'aria-label': label, onclick: guard(fn) }, ico))));
+      c.pinned ? h('span', { 'aria-label': 'pinned', class: 'muted' }, icon('pin', { size: 14 })) : null, h('span', { class: 't', dir: 'auto', title: c.title }, c.title),
+      h('span', { class: 'acts' }, [['edit', t('common.rename'), () => renameChat(c)], ['pin', t('chat.pin'), async () => { await PATCH('/chats/' + c.id, { pinned: !c.pinned }); loadChats(); }], ['download', t('chat.export'), () => exportChat(c)], [c.archived ? 'unarchive' : 'archive', t('chat.archive'), async () => { await PATCH('/chats/' + c.id, { archived: !c.archived }); if (state.chatId === c.id) newChat(); loadChats(); }], ['trash', t('common.delete'), async () => { if (await confirmDialog(t('chat.confirmDelete'))) { await DEL('/chats/' + c.id); if (state.chatId === c.id) newChat(); loadChats(); } }]].map(([ico, label, fn]) => h('button', { class: 'btn sm ghost', title: label, 'aria-label': label, onclick: guard(fn) }, icon(ico, { size: 15 })))));
       chatsBox.append(item); } } catch { /* sidebar is best-effort */ }
 }
 function renameChat(c) { const i = h('input', { type: 'text', value: c.title, maxlength: 120 }); const m = modal({ title: t('common.rename'), body: i, footer: h('button', { class: 'btn primary', onclick: guard(async () => { await PATCH('/chats/' + c.id, { title: i.value }); m.close(); loadChats(); }) }, t('common.save')) }); }

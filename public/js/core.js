@@ -1,4 +1,5 @@
 import { t, getLang } from './i18n.js';
+import { icon } from './icons.js';
 
 export const state = { user: null, csrf: null, settings: null, mockMode: false, activeRoute: null, chatId: null, view: 'chat' };
 
@@ -38,7 +39,7 @@ export function modal({ title, body, footer, wide = false, onClose }) {
   const close = () => { ov.remove(); document.removeEventListener('keydown', esc); if (prev && prev.focus) prev.focus(); if (onClose) onClose(); };
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, onmousedown: (e) => { if (e.target === ov) close(); } },
-    h('div', { class: 'modal' + (wide ? ' wide' : '') }, h('header', null, h('h2', null, title), h('button', { class: 'btn ghost sm', 'aria-label': t('common.close'), onclick: close }, '✕')), h('div', { class: 'body' }, body), footer ? h('footer', null, footer) : null));
+    h('div', { class: 'modal' + (wide ? ' wide' : '') }, h('header', null, h('h2', null, title), h('button', { class: 'btn ghost sm', 'aria-label': t('common.close'), onclick: close }, icon('x'))), h('div', { class: 'body' }, body), footer ? h('footer', null, footer) : null));
   document.addEventListener('keydown', esc); document.body.append(ov);
   const f = ov.querySelector('input,textarea,select,button.primary'); if (f) f.focus();
   return { close, el: ov };

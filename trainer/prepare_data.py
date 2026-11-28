@@ -54,19 +54,31 @@ def web_docs(web_dir):
     return docs
 
 
-def build(home=HERE, code_src=None, max_code_chars=12_000_000, web_repeat=3):
-    code = code_docs(code_src or sysconfig.get_paths()["stdlib"], max_code_chars)
-    web = web_docs(os.path.join(home, "data", "web"))
+KINDS = ("mixed", "code", "text")
+
+
+def corpus_dir(home=HERE, kind="mixed"):
+    return os.path.join(home, "data", "corpus" if kind == "mixed" else f"corpus-{kind}")
+
+
+def build(home=HERE, code_src=None, max_code_chars=12_000_000, web_repeat=3, kind="mixed"):
+    """kind: mixed = code + web text, code = Python code only, text = Arabic/English web text only."""
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {KINDS}")
+    code = code_docs(code_src or sysconfig.get_paths()["stdlib"], max_code_chars) if kind != "text" else []
+    web = web_docs(os.path.join(home, "data", "web")) if kind != "code" else []
+    if kind == "text" and sum(len(d) for d in web) < 50_000:
+        raise ValueError("Not enough web text yet for a text-only model - learn some topics from the web first")
     # web text is small compared with code, so it is repeated to get a fair share of the training signal
-    docs = code + web * max(1, web_repeat)
+    docs = code + web * max(1, web_repeat if kind == "mixed" else 1)
     random.Random(1).shuffle(docs)
     ids = np.frombuffer("".join(docs).encode("utf-8", errors="ignore"), dtype=np.uint8).astype(np.uint16)
     n = int(len(ids) * 0.95)
-    out = os.path.join(home, "data", "corpus")
+    out = corpus_dir(home, kind)
     os.makedirs(out, exist_ok=True)
     ids[:n].tofile(os.path.join(out, "train.bin"))
     ids[n:].tofile(os.path.join(out, "val.bin"))
-    info = dict(tokenizer="utf8-bytes", vocab=VOCAB, code_files=len(code), web_docs=len(web),
+    info = dict(tokenizer="utf8-bytes", vocab=VOCAB, kind=kind, code_files=len(code), web_docs=len(web),
                 code_bytes=sum(len(d.encode()) for d in code), web_bytes=sum(len(d.encode()) for d in web),
                 train_tokens=int(n), val_tokens=int(len(ids) - n))
     json.dump(info, open(os.path.join(out, "info.json"), "w"), indent=2)

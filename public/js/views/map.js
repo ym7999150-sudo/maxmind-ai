@@ -1,5 +1,6 @@
 import { h, clear, state, GET, errMsg, emptyState, skeleton } from '../core.js';
 import { t } from '../i18n.js';
+import { icon } from '../icons.js';
 const NS = 'http://www.w3.org/2000/svg'; const S = (tag, a = {}, ...k) => { const e = document.createElementNS(NS, tag); for (const [x, v] of Object.entries(a)) e.setAttribute(x, v); k.forEach((c) => e.append(c)); return e; };
 const COLORS = { online: 'var(--ok)', degraded: 'var(--warn)', offline: 'var(--bad)', disabled: 'var(--muted)', idle: 'var(--muted)' };
 const ST_KEY = { online: 'HEALTHY', degraded: 'DEGRADED', offline: 'OFFLINE', disabled: 'UNKNOWN', idle: 'UNKNOWN' };
@@ -91,7 +92,7 @@ export async function renderMap(root) {
   function renderSide() {
     const n = ui.selected && byId.get(ui.selected); side.hidden = !n; if (!n) return;
     const kids = []; const ms = provModels.get(n.id) || [];
-    kids.push(h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('strong', null, n.label), h('button', { class: 'btn sm ghost', 'aria-label': t('map.close'), onclick: () => select(null) }, '✕')));
+    kids.push(h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('strong', null, n.label), h('button', { class: 'btn sm ghost', 'aria-label': t('map.close'), onclick: () => select(null) }, icon('x'))));
     kids.push(h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: `badge ${n.status}` }, h('span', { class: 'dot' }), t('state.' + ST_KEY[n.status])), h('span', { class: 'badge' }, n.type)));
     if (n.detail) kids.push(h('p', { class: 'muted sm' }, n.detail));
     if (n.type === 'provider' && n.meta && n.meta.models) { const s = n.meta.models; kids.push(h('div', { class: 'mstats' }, [['map.discovered', s.discovered], ['map.healthy', s.healthy], ['map.enabled', s.enabled]].map(([key, v]) => h('div', null, h('b', null, v ?? 0), h('span', { class: 'muted sm' }, t(key)))))); }
@@ -129,7 +130,7 @@ export async function renderMap(root) {
   paintChips();
   const modelsBtn = h('button', { class: 'btn sm', 'aria-pressed': String(ui.showModels), onclick: () => { ui.showModels = !ui.showModels; if (ui.showModels && ![...ui.expanded].length) ui.expanded = new Set(provModels.keys()); modelsBtn.setAttribute('aria-pressed', String(ui.showModels)); modelsBtn.textContent = ui.showModels ? t('map.hideModels') : t('map.showModels'); draw(); fit(); } }, ui.showModels ? t('map.hideModels') : t('map.showModels'));
   const resetBtn = h('button', { class: 'btn sm', onclick: () => { ui.custom = {}; ui.selected = null; ui.query = ''; search.value = ''; ui.hidden.clear(); paintChips(); renderSide(); draw(); fit(); } }, t('map.reset'));
-  const full = h('button', { class: 'btn sm', 'aria-label': t('map.fullscreen'), onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else box.requestFullscreen && box.requestFullscreen(); } }, '⛶');
+  const full = h('button', { class: 'btn sm', 'aria-label': t('map.fullscreen'), onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else box.requestFullscreen && box.requestFullscreen(); } }, icon('expand'));
   const bar = h('div', { class: 'mapbar' }, search, chips, h('span', { class: 'grow' }), h('span', { class: 'muted sm' }, t('map.counts', { p: nProv, m: nModels })), modelsBtn,
     h('div', { class: 'row', style: { gap: '4px' } }, h('button', { class: 'btn sm', 'aria-label': 'zoom in', onclick: () => zoomAt({ x: 0, y: 0 }, 1.25, true) }, '＋'), h('button', { class: 'btn sm', 'aria-label': 'zoom out', onclick: () => zoomAt({ x: 0, y: 0 }, 0.8, true) }, '－'), h('button', { class: 'btn sm', onclick: fit }, t('map.fit')), resetBtn, full));
   const box = h('div', { class: 'mapbox' }, svg, tip, side, h('div', { class: 'maphint muted' }, t('map.hint')));
