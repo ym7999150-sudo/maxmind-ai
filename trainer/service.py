@@ -303,7 +303,8 @@ def learn(body):
 def chat(body):
     """Chat mode: small talk, answers from memory, or web search (Wikipedia) with sources."""
     try:
-        r = chat_mode.answer(str(body.get("message") or "")[:2000], HOME, learn=body.get("learn", True) is not False)
+        r = chat_mode.answer(str(body.get("message") or "")[:2000], HOME, learn=body.get("learn", True) is not False,
+                             session=str(body.get("session") or "default")[:40])
         if r["mode"] in ("web", "url"):
             log(f"Chat: learned a new article from the web ({r['sources'][0]})")
         return 200, r

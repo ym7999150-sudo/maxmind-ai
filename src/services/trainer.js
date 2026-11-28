@@ -97,7 +97,7 @@ function createTrainer(ctx) {
     const last = lastText(req); const health = /^Reply with the single word/.test(last);
     if (req.model === CHAT_ID) {
       if (health) return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } };
-      const r = await call('POST', '/chat', { message: last }, 120000);
+      const r = await call('POST', '/chat', { message: last, session: 'chat' }, 120000);
       const n = Math.ceil(last.length / 4), m = Math.ceil(r.answer.length / 4);
       return { content: r.answer, finishReason: 'stop', usage: { input: n, output: m, total: n + m, estimated: true } };
     }

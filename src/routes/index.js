@@ -81,7 +81,7 @@ function buildRoutes(ctx) {
     const out = await trainer.call('POST', '/learn', { query: str(b.query, 200) || undefined, url: str(b.url, 2000) || undefined, sources: b.sources === true || undefined, lang, limit: Math.max(1, Math.min(num(b.limit) ?? 3, 10)) }, 600000);
     audit(db, req.userId, 'maxcoder_learned', { query: str(b.query, 200), url: str(b.url, 300), sources: b.sources === true, saved: out.saved.length }, req.ip); res.json(out);
   }));
-  api.post('/trainer/chat', limiter({ windowMs: 60000, max: 30, key: (q) => q.userId }), wrap(async (req, res) => res.json(await trainer.call('POST', '/chat', { message: str((req.body || {}).message, 2000) }, 120000))));
+  api.post('/trainer/chat', limiter({ windowMs: 60000, max: 30, key: (q) => q.userId }), wrap(async (req, res) => res.json(await trainer.call('POST', '/chat', { message: str((req.body || {}).message, 2000), session: 'page-' + req.userId }, 120000))));
   api.post('/trainer/forget', wrap(async (req, res) => res.json(await trainer.call('POST', '/knowledge/forget', { file: str((req.body || {}).file, 40) }))));
   api.post('/trainer/pull', limiter({ windowMs: 60000, max: 4, key: (q) => q.userId }), wrap(async (req, res) => {
     const out = await trainer.call('POST', '/pull', {}, 900000); audit(db, req.userId, 'maxcoder_pulled', { iter: out.iter }, req.ip); res.json(out);
