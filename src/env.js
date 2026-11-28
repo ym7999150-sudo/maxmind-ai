@@ -30,7 +30,8 @@ function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
     allowInsecureLocal: e.ALLOW_INSECURE_LOCAL === '1', cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === '1' : isProd,
     healthTtlMs: num('HEALTH_TTL_MINUTES', 30) * 60000, healthMaxModels: num('HEALTHCHECK_MAX_MODELS', 40), maxUploadBytes: num('MAX_UPLOAD_MB', 10) * 1048576,
     uploadDir: path.resolve(root, e.UPLOAD_DIR || 'data/uploads'), sessionHours: num('SESSION_HOURS', 24 * 7), defaultPassword: 'MaxMind AI 2026',
-    maxcoderPort: num('MAXCODER_PORT', 5055), pythonBin: e.PYTHON_BIN || null
+    maxcoderPort: num('MAXCODER_PORT', 5055), pythonBin: e.PYTHON_BIN || null,
+    localFallback: e.MAXCODER_FALLBACK !== '0'
   };
   if (errors.length) { const err = new Error('Invalid configuration:\n  - ' + errors.join('\n  - ')); err.config = true; throw err; }
   return cfg;

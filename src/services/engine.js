@@ -124,7 +124,11 @@ function createEngine(ctx) {
     const routing = { task: pubTask(task), mode, teamMode: settings.team.teamMode, weights, candidates: scored.slice(0, 8).map((s) => ({ key: s.candidate.key, label: label(s.candidate), score: s.score, breakdown: s.breakdown })),
       excluded: excluded.map((e) => ({ key: e.candidate.key, label: label(e.candidate), reasons: e.reasons })).slice(0, 30), plan: plan.ok ? { strategy: plan.strategy, steps: plan.steps, notes: plan.notes } : { error: plan.code } };
     db.run('INSERT INTO routing_decisions(id,user_id,chat_id,message_id,json,created_at) VALUES(?,?,?,?,?,?)', db.id(), userId, chatId, userMsgId, JSON.stringify(routing), Date.now());
-    if (!plan.ok) { emit('error', { code: plan.code, message: plan.message, details: plan.details, chatId, routing }); return { chatId, error: plan.code }; }
+    if (!plan.ok) {
+      const fb = !attachments.length && await localFallback({ userId, chatId, userMsgId, text: trimmed, emit, started, reason: plan.message || plan.code });
+      if (fb) return fb;
+      emit('error', { code: plan.code, message: plan.message, details: plan.details, chatId, routing }); return { chatId, error: plan.code };
+    }
     emit('route', { strategy: plan.strategy, steps: plan.steps, notes: plan.notes, task: routing.task });
 
     // --- context (token engine)
@@ -190,11 +194,12 @@ function createEngine(ctx) {
         }
       }
     } catch (e) {
-      if (e instanceof ProviderError && e.kind === 'ABORTED') stopped = true; else if (e instanceof MaxMindError) { emit('error', { code: e.code, message: e.message, details: e.details || failures, chatId }); db.run('INSERT INTO team_runs(id,user_id,chat_id,message_id,strategy,steps,status,created_at) VALUES(?,?,?,?,?,?,?,?)', db.id(), userId, chatId, userMsgId, plan.strategy, JSON.stringify(calls), 'FAILED', Date.now()); return { chatId, error: e.code }; } else throw e;
+      if (e instanceof ProviderError && e.kind === 'ABORTED') stopped = true; else if (e instanceof MaxMindError) { if (e.code === 'ALL_MODELS_FAILED' && fallbackAllowed) { const fb = await localFallback({ userId, chatId, userMsgId, text: trimmed, emit, started, reason: e.message }); if (fb) return fb; } emit('error', { code: e.code, message: e.message, details: e.details || failures, chatId }); db.run('INSERT INTO team_runs(id,user_id,chat_id,message_id,strategy,steps,status,created_at) VALUES(?,?,?,?,?,?,?,?)', db.id(), userId, chatId, userMsgId, plan.strategy, JSON.stringify(calls), 'FAILED', Date.now()); return { chatId, error: e.code }; } else throw e;
     }
 
     if (!final && !stopped) {
       const manualLike = !fallbackAllowed;
+      if (!manualLike) { const fb = await localFallback({ userId, chatId, userMsgId, text: trimmed, emit, started, reason: 'The model(s) failed to answer.' }); if (fb) return fb; }
       const msg = manualLike ? 'The selected model failed. No other model was substituted because you selected it explicitly.' : 'The model(s) failed to answer.';
       db.run('INSERT INTO team_runs(id,user_id,chat_id,message_id,strategy,steps,status,created_at) VALUES(?,?,?,?,?,?,?,?)', db.id(), userId, chatId, userMsgId, plan.strategy, JSON.stringify(calls), 'FAILED', Date.now());
       emit('error', { code: 'MODEL_FAILED', message: msg, details: failures, chatId }); return { chatId, error: 'MODEL_FAILED' };
@@ -241,10 +246,37 @@ function createEngine(ctx) {
   const pubTask = (t) => ({ type: t.type, complexity: t.complexity, requiredCaps: t.requiredCaps, estimatedInputTokens: t.estimatedInputTokens, signals: t.signals });
   const conclusion = (role, text) => { const s = String(text).replace(/\s+/g, ' ').trim(); return role === 'reviewer' ? s.slice(0, 300) : s.slice(0, 160); };
 
+
+  /** When no API model can answer, MAXMIND's own AI (MaxCoder chat agent team, local) answers instead. */
+  async function localFallback({ userId, chatId, userMsgId, text, emit, started, reason }) {
+    if (!ctx.trainer || !ctx.cfg.localFallback) return null;
+    try {
+      emit('stage', { key: 'fallback', model: 'MaxCoder (local)' });
+      const r = await ctx.trainer.call('POST', '/chat', { message: text, session: 'chat-' + userId }, 120000);
+      const content = (r.thinking ? `_${r.thinking}_
+
+` : '') + r.answer;
+      const call = { role: 'primary', label: 'MaxCoder · Chat (local)', status: 'OK', latencyMs: Date.now() - started, conclusion: reason };
+      const details = { strategy: 'local-fallback', modelsUsed: 1, teamCalls: 1, models: [call], failures: [], primary: call.label, reviewer: null, synthesizer: call.label,
+        tokens: { input: 0, output: 0, total: 0, measured: true }, estimatedCost: 0, costKnown: true, cache: 'OFF', compressionPct: 0, latencyMs: Date.now() - started, fallbackReason: reason };
+      emit('delta', { text: content });
+      const mid = addMessage(chatId, 'assistant', content, { requestDetails: details, generatedBy: 'maxcoder-local' });
+      emit('done', { chatId, messageId: mid, userMessageId: userMsgId, content, details });
+      return { chatId, messageId: mid, details };
+    } catch { return null; }
+  }
+
   /** Image generation — only through a model whose capability is provider-reported or user-declared. */
   async function generateImage(userId, { prompt, modelKey, chatId = null }) {
     const cands = connections.loadCandidates(userId).filter((c) => c.profile.enabled && c.connectionStatus === 'VALID' && (c.capabilities.imageGeneration === true || c.profile.capabilityOverrides.imageGeneration === true) && (!modelKey || c.key === modelKey));
-    if (!cands.length) throw new MaxMindError('IMAGE_UNSUPPORTED', 'No enabled model supports image generation. Enable a model that reports image generation, or declare it in its profile.', { status: 501 });
+    if (!cands.length) {
+      if (ctx.trainer && ctx.cfg.localFallback && !modelKey) {           // no API can draw -> MAXMIND's local Stable Diffusion (SD-Turbo)
+        const r = await ctx.trainer.call('POST', '/image', { prompt: String(prompt).slice(0, 1000) }, 600000);
+        const id = files.saveGeneratedImage(userId, chatId, Buffer.from(r.b64, 'base64'));
+        return { attachmentId: id, model: 'Stable Diffusion (SD-Turbo, local)' };
+      }
+      throw new MaxMindError('IMAGE_UNSUPPORTED', 'No enabled model supports image generation. Enable a model that reports image generation, or declare it in its profile.', { status: 501 });
+    }
     const cand = cands[0]; const def = connections.defFor(userId, cand.providerId); const adapter = getAdapter(def);
     if (!adapter.generateImage) throw new MaxMindError('IMAGE_UNSUPPORTED', `${def.name} adapter does not implement image generation.`, { status: 501 });
     const out = await adapter.generateImage(connections.connOf(def, connections.credential(cand.connectionId)), { model: cand.modelId, prompt: String(prompt).slice(0, 4000) });
