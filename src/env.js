@@ -22,13 +22,22 @@ function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
   const mock = e.DEV_MOCK === '1';
   if (mock && isProd) errors.push('DEV_MOCK=1 is not allowed when NODE_ENV=production (mock responses must never mix with real ones).');
   if (e.ALLOW_INSECURE_LOCAL === '1' && isProd) errors.push('ALLOW_INSECURE_LOCAL=1 is not allowed in production.');
-  const dbUrl = (e.DATABASE_URL || 'file:./data/maxmind.db').replace(/^file:/, '');
+  const serverless = !!(e.VERCEL || e.AWS_LAMBDA_FUNCTION_NAME || e.SERVERLESS === '1');
+  const rawUrl = [e.DATABASE_URL, e.POSTGRES_URL, e.NEON_DATABASE_URL].find((v) => v && String(v).trim()) || '';
+  const isPg = /^postgres(ql)?:\/\//i.test(rawUrl);
+  let dbUrl, ephemeral = false;
+  if (isPg) dbUrl = rawUrl.trim();
+  else if (rawUrl) { const p = rawUrl.replace(/^file:/, ''); dbUrl = p === ':memory:' ? ':memory:' : path.resolve(root, p); }
+  else if (serverless) { dbUrl = path.join(require('os').tmpdir(), 'maxmind.db'); ephemeral = true; }  // no database attached: works, but resets on cold starts
+  else dbUrl = path.resolve(root, 'data/maxmind.db');
   const num = (k, d) => { const v = e[k] === undefined || e[k] === '' ? d : Number(e[k]); if (!Number.isFinite(v)) errors.push(`${k} must be a number`); return v; };
+  const uploadMb = serverless ? Math.min(num('MAX_UPLOAD_MB', 3), 3) : num('MAX_UPLOAD_MB', 10); // Vercel caps request bodies at 4.5 MB (base64 adds 33%)
   const cfg = {
-    root, isProd, mock, port: num('PORT', 3000), encKey, authSecret: e.AUTH_SECRET,
-    dbPath: dbUrl === ':memory:' ? ':memory:' : path.resolve(root, dbUrl),
-    allowInsecureLocal: e.ALLOW_INSECURE_LOCAL === '1', cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === '1' : isProd,
-    healthTtlMs: num('HEALTH_TTL_MINUTES', 30) * 60000, healthMaxModels: num('HEALTHCHECK_MAX_MODELS', 40), maxUploadBytes: num('MAX_UPLOAD_MB', 10) * 1048576,
+    root, isProd, mock, serverless, port: num('PORT', 3000), encKey, authSecret: e.AUTH_SECRET,
+    dbPath: dbUrl, db: { url: dbUrl, dialect: isPg ? 'postgres' : 'sqlite', ephemeral },
+    allowInsecureLocal: e.ALLOW_INSECURE_LOCAL === '1', cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === '1' : (isProd || serverless),
+    cronSecret: e.CRON_SECRET || null,
+    healthTtlMs: num('HEALTH_TTL_MINUTES', 30) * 60000, healthMaxModels: num('HEALTHCHECK_MAX_MODELS', 40), maxUploadBytes: uploadMb * 1048576,
     uploadDir: path.resolve(root, e.UPLOAD_DIR || 'data/uploads'), sessionHours: num('SESSION_HOURS', 24 * 7), defaultPassword: 'MaxMind AI 2026',
     maxcoderPort: num('MAXCODER_PORT', 5055), pythonBin: e.PYTHON_BIN || null,
     localFallback: e.MAXCODER_FALLBACK !== '0'

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 4 197 32" role="img" aria-label="MAXMIND AI">
+  <defs>
+    <linearGradient id="mm-ai" x1="164" y1="8" x2="196" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 32V8l11 13.5L24 8v24"/>
+    <path d="M28.5 32l10-24 10 24M32.7 24h11.6"/>
+    <path d="M52.5 8l19 24M71.5 8l-19 24"/>
+    <path d="M77.5 32V8l11 13.5L99.5 8v24"/>
+    <path d="M106.5 8v24"/>
+    <path d="M113.5 32V8l18 24V8"/>
+    <path d="M138.5 8v24h6a12 12 0 0 0 0-24z"/>
+  </g>
+  <g fill="none" stroke="url(#mm-ai)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M166.5 32l10-24 10 24M170.7 24h11.6"/>
+    <path d="M193 8v24"/>
+  </g>
+</svg>

@@ -33,7 +33,9 @@ function createTrainer(ctx) {
     return { status: r.status, data };
   }
 
+  const SERVERLESS_MSG = 'MaxCoder local models and training run only in the local version (Python). Connect an API provider to chat here.';
   function startProcess() {
+    if (cfg.serverless) return Promise.reject(new MaxMindError('TRAINER_UNAVAILABLE', SERVERLESS_MSG, { status: 503 }));
     if (proc) return starting || Promise.resolve();
     output = []; lastError = null;
     proc = spawn(python, ['-u', script], { cwd: path.join(cfg.root, 'trainer'), env: { ...process.env, MAXCODER_PORT: String(port), MAXCODER_TOKEN: token, PYTHONIOENCODING: 'utf-8' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -53,7 +55,7 @@ function createTrainer(ctx) {
     return starting;
   }
   function stop() { if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; starting = null; } }
-  process.once('exit', stop);
+  if (!cfg.serverless) process.once('exit', stop);
 
   /** Call the Python service, starting it if needed. Errors are mapped to MaxMindError for the HTTP layer. */
   let lastUse = Date.now(), busyRemote = false, inFlight = 0;
@@ -69,16 +71,16 @@ function createTrainer(ctx) {
       return r.data;
     } finally { inFlight--; lastUse = Date.now(); }
   }
-  const serviceInfo = () => ({ running: !!proc, starting: !!starting, port, python, error: lastError, output: output.slice(-10), idleStopMinutes: IDLE_MIN });
+  const serviceInfo = () => cfg.serverless ? { running: false, starting: false, available: false, reason: 'serverless', error: SERVERLESS_MSG } : ({ running: !!proc, starting: !!starting, available: true, port, python, error: lastError, output: output.slice(-10), idleStopMinutes: IDLE_MIN });
 
   // Zero load when unused: stop the Python process after IDLE_MIN minutes without requests (never while training).
   const IDLE_MIN = Number(process.env.MAXCODER_IDLE_MINUTES || 10);
-  const idleTimer = setInterval(async () => {
+  const idleTimer = cfg.serverless ? null : setInterval(async () => {
     if (!proc || starting || inFlight || Date.now() - lastUse < IDLE_MIN * 60000) return;
     try { const r = await raw('GET', '/status', null, 5000); busyRemote = !!(r.data.running || r.data.busy); } catch { /* ignore */ }
     if (!busyRemote && Date.now() - lastUse >= IDLE_MIN * 60000) stop();
   }, 60000);
-  idleTimer.unref();
+  if (idleTimer) idleTimer.unref();
 
   // ------------------------------------------------------------------ provider adapter
   const asProvider = (fn) => async (...a) => {

@@ -57,24 +57,36 @@ function createFiles({ cfg, db }) {
     if (!info) throw new MaxMindError('UNSUPPORTED_TYPE', 'Unsupported or mismatching file type. Allowed: text/code/CSV/JSON, DOCX, PDF, PNG/JPEG/GIF/WebP (content is verified, not just the extension).', { status: 415 });
     let text = null; let tokens = null;
     if (info.kind !== 'image') { text = await extract(buf, info); if (!text || !text.trim()) throw new MaxMindError('EMPTY_TEXT', 'No readable text found in the file.', { status: 422 }); tokens = estimateTokens(text); }
-    const id = db.id(); const dir = path.join(cfg.uploadDir, userId); fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, id); fs.writeFileSync(file, buf, { mode: 0o600 });
-    if (text != null) fs.writeFileSync(file + '.txt', text, { mode: 0o600 });
-    db.run('INSERT INTO attachments(id,user_id,chat_id,name,mime,kind,size,path,text_tokens,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', id, userId, chatId, name, info.mime, info.kind, buf.length, file, tokens, Date.now());
+    const id = db.id(); // bytes live in the database (works the same locally and on serverless hosts without a disk)
+    await db.tx(async (t) => {
+      await t.run('INSERT INTO attachments(id,user_id,chat_id,name,mime,kind,size,path,text_tokens,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', id, userId, chatId, name, info.mime, info.kind, buf.length, 'db', tokens, Date.now());
+      await t.run('INSERT INTO attachment_blobs(id,data,text) VALUES(?,?,?)', id, buf, text);
+    });
     return { id, name, kind: info.kind, mime: info.mime, size: buf.length, textTokens: tokens, preview: text ? text.slice(0, 400) : null };
   }
-  function load(userId, ids) {
+  /** Bytes + extracted text; legacy rows (v2) still read from the upload folder on disk. */
+  async function bytesOf(a) {
+    const b = await db.get('SELECT data, text FROM attachment_blobs WHERE id=?', a.id);
+    if (b) return { buf: Buffer.from(b.data), text: b.text };
+    return { buf: fs.readFileSync(a.path), text: a.kind === 'image' ? null : (fs.existsSync(a.path + '.txt') ? fs.readFileSync(a.path + '.txt', 'utf8') : null) };
+  }
+  async function load(userId, ids) {
     const out = [];
     for (const id of (ids || []).slice(0, 8)) {
-      const a = db.get('SELECT * FROM attachments WHERE id=? AND user_id=?', String(id), userId); if (!a) throw new MaxMindError('NOT_FOUND', 'Attachment not found.', { status: 404 });
-      out.push({ id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: a.size, textTokens: a.text_tokens, text: a.kind === 'image' ? null : fs.readFileSync(a.path + '.txt', 'utf8'), base64: a.kind === 'image' ? fs.readFileSync(a.path).toString('base64') : null });
+      const a = await db.get('SELECT * FROM attachments WHERE id=? AND user_id=?', String(id), userId); if (!a) throw new MaxMindError('NOT_FOUND', 'Attachment not found.', { status: 404 });
+      const { buf, text } = await bytesOf(a);
+      out.push({ id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: a.size, textTokens: a.text_tokens, text: a.kind === 'image' ? null : text, base64: a.kind === 'image' ? buf.toString('base64') : null });
     }
     return out;
   }
-  function content(userId, id) { const a = db.get('SELECT * FROM attachments WHERE id=? AND user_id=?', id, userId); if (!a) throw new MaxMindError('NOT_FOUND', 'Attachment not found.', { status: 404 }); return { name: a.name, mime: a.kind === 'image' ? a.mime : 'application/octet-stream', buf: fs.readFileSync(a.path) }; }
-  function saveGeneratedImage(userId, chatId, buf, mime = 'image/png') {
-    const id = db.id(); const dir = path.join(cfg.uploadDir, userId); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, id); fs.writeFileSync(file, buf, { mode: 0o600 });
-    db.run('INSERT INTO attachments(id,user_id,chat_id,name,mime,kind,size,path,created_at) VALUES(?,?,?,?,?,?,?,?,?)', id, userId, chatId, 'generated-image', mime, 'image', buf.length, file, Date.now()); return id;
+  async function content(userId, id) { const a = await db.get('SELECT * FROM attachments WHERE id=? AND user_id=?', id, userId); if (!a) throw new MaxMindError('NOT_FOUND', 'Attachment not found.', { status: 404 }); return { name: a.name, mime: a.kind === 'image' ? a.mime : 'application/octet-stream', buf: (await bytesOf(a)).buf }; }
+  async function saveGeneratedImage(userId, chatId, buf, mime = 'image/png') {
+    const id = db.id();
+    await db.tx(async (t) => {
+      await t.run('INSERT INTO attachments(id,user_id,chat_id,name,mime,kind,size,path,created_at) VALUES(?,?,?,?,?,?,?,?,?)', id, userId, chatId, 'generated-image', mime, 'image', buf.length, 'db', Date.now());
+      await t.run('INSERT INTO attachment_blobs(id,data,text) VALUES(?,?,?)', id, buf, null);
+    });
+    return id;
   }
   return { save, load, content, saveGeneratedImage, sniff, docxText };
 }

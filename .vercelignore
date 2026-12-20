@@ -1,0 +1,8 @@
+data/
+dist/
+legacy/
+trainer/models/
+trainer/out/
+trainer/__pycache__/
+*.tgz
+.env

@@ -39,12 +39,22 @@ function fakeProvider({ keys = ['good-key'], models = ['m-a', 'm-b'], failChat =
     chatCalls: (model) => log.filter((l) => !l.health && (!model || l.model === model)) })));
 }
 
+/** With TEST_DATABASE_URL (Postgres) every app gets a fresh, empty schema. */
+async function resetPg(url) {
+  const { Client } = require('pg');
+  for (let i = 0; ; i++) { // single-connection test servers (PGlite) need a moment to release the previous app's connection
+    const c = new Client({ connectionString: url });
+    try { await c.connect(); await c.query('DROP SCHEMA public CASCADE'); await c.query('CREATE SCHEMA public'); await c.end(); return; }
+    catch (e) { await c.end().catch(() => {}); if (i >= 8) throw e; await new Promise((r) => setTimeout(r, 250)); }
+  }
+}
 async function startApp(overrides = {}) {
-  const cfg = loadEnv({ overrides: { DATABASE_URL: ':memory:', ALLOW_INSECURE_LOCAL: '1', MAXCODER_FALLBACK: '0', UPLOAD_DIR: require('os').tmpdir() + '/mm-test-' + crypto.randomBytes(4).toString('hex'), ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), AUTH_SECRET: crypto.randomBytes(40).toString('base64url'), ...overrides } });
-  const a = createApp(cfg);
+  if (process.env.TEST_DATABASE_URL) await resetPg(process.env.TEST_DATABASE_URL);
+  const cfg = loadEnv({ overrides: { DATABASE_URL: process.env.TEST_DATABASE_URL || ':memory:', ALLOW_INSECURE_LOCAL: '1', MAXCODER_FALLBACK: '0', UPLOAD_DIR: require('os').tmpdir() + '/mm-test-' + crypto.randomBytes(4).toString('hex'), ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), AUTH_SECRET: crypto.randomBytes(40).toString('base64url'), ...overrides } });
+  const a = createApp(cfg); await a.ready;
   const server = await new Promise((r) => { const s = a.app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { ...a, cfg, base, close: async () => { await new Promise((r) => server.close(r)); a.close(); } };
+  return { ...a, cfg, base, close: async () => { await new Promise((r) => server.close(r)); await a.close(); } };
 }
 
 /** Cookie + CSRF aware API client. */

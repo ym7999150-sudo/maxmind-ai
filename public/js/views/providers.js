@@ -1,4 +1,4 @@
-import { h, clear, state, GET, POST, PUT, PATCH, DEL, toast, errMsg, modal, confirmDialog, fmt, badge, stateBadge, skeleton, emptyState, field, sw, guard } from '../core.js';
+import { h, clear, state, GET, POST, PUT, PATCH, DEL, toast, errMsg, modal, confirmDialog, fmt, badge, stateBadge, skeleton, emptyState, field, sw, guard, pageHead, sectionHead, menuButton } from '../core.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 
@@ -19,20 +19,20 @@ const matches = (p) => {
 function draw() {
   clear(root);
   const list = data.providers.filter(matches).sort((a, b) => sort === 'connected' ? (b.connected - a.connected) || a.name.localeCompare(b.name) : sort === 'models' ? b.discovered - a.discovered : a.name.localeCompare(b.name));
-  root.append(h('div', { class: 'wrap' },
-    h('div', { class: 'row', style: { marginBottom: '14px' } }, h('h2', { style: { margin: 0 } }, t('prov.title')), h('span', { class: 'grow' }), h('button', { class: 'btn primary', onclick: () => addKeyWizard() }, '＋ ', t('prov.addKey'))),
-    data.connections.length ? h('section', null, h('h3', null, t('prov.connections')), h('div', { class: 'grid' }, data.connections.map(connCard))) : h('div', { class: 'empty' }, h('p', null, t('prov.noneYet')), h('button', { class: 'btn primary', onclick: () => addKeyWizard() }, t('prov.addKey'))),
-    h('h3', { style: { marginTop: '26px' } }, t('prov.directory')), h('p', { class: 'muted sm' }, t('prov.classNote')),
+  root.append(h('div', { class: 'page' },
+    pageHead(t('prov.title'), t('wiz.intro'), h('button', { class: 'btn primary', onclick: () => addKeyWizard() }, icon('plus', { size: 16 }), t('prov.addKey')), 'plug'),
+    data.connections.length ? h('section', null, sectionHead(t('prov.connections'), null, null, 'key'), h('div', { class: 'grid' }, data.connections.map(connCard))) : emptyState(t('prov.noneYet'), h('button', { class: 'btn primary', onclick: () => addKeyWizard() }, icon('plus', { size: 16 }), t('prov.addKey')), { ico: 'key' }),
+    h('section', { class: 'section' }, sectionHead(t('prov.directory'), t('prov.classNote'), null, 'globe')),
     h('div', { class: 'row', style: { margin: '8px 0 12px' } }, h('input', { type: 'search', placeholder: t('common.search'), 'aria-label': t('common.search'), value: q, style: { maxWidth: '260px' }, oninput: (e) => { q = e.target.value; clearTimeout(draw.t); draw.t = setTimeout(() => { draw(); const i = root.querySelector('input[type=search]'); i.focus(); i.setSelectionRange(q.length, q.length); }, 200); } }),
       h('select', { 'aria-label': t('common.sort'), style: { width: 'auto' }, onchange: (e) => { sort = e.target.value; draw(); } }, ['name', 'connected', 'models'].map((s) => h('option', { value: s, selected: sort === s }, t('sort.' + s)))),
       FILTERS.map((f) => h('button', { class: 'chip', 'aria-pressed': String(filter === f), onclick: () => { filter = f; draw(); } }, t('filter.' + f)))),
     list.length ? h('div', { class: 'grid' }, list.map(providerCard)) : emptyState(t('common.noResults'))));
 }
-const provLogo = (p) => h('div', { 'aria-hidden': 'true', style: { width: '34px', height: '34px', borderRadius: '9px', background: 'var(--panel2)', border: '1px solid var(--border)', display: 'grid', placeItems: 'center', fontWeight: 700, color: 'var(--accent)' } }, p.name.slice(0, 2).toUpperCase());
+const provLogo = (p) => h('div', { class: 'prov-logo', 'aria-hidden': 'true' }, p.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '··');
 function providerCard(p) {
-  return h('div', { class: 'card' }, h('div', { class: 'row' }, provLogo(p), h('div', { class: 'grow' }, h('strong', null, p.name), h('div', { class: 'muted sm mono' }, p.id)), badge(p.connected ? 'CONNECTED' : 'UNKNOWN', p.connected ? t('prov.connected') : t('prov.disconnected'))),
-    h('div', { class: 'row sm', style: { margin: '10px 0' } }, h('span', { class: 'badge' }, t('class.' + (p.classification || 'UNKNOWN'))), (p.tags || []).map((x) => h('span', { class: 'badge' }, x))),
-    h('div', { class: 'kv sm', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, h('div', null, h('span', { class: 'muted' }, t('prov.discovered')), h('b', null, fmt.num(p.discovered))), h('div', null, h('span', { class: 'muted' }, t('prov.healthy')), h('b', null, fmt.num(p.healthy))), h('div', null, h('span', { class: 'muted' }, t('prov.enabled')), h('b', null, fmt.num(p.enabled)))),
+  return h('div', { class: 'card interactive' }, h('div', { class: 'row nowrap' }, provLogo(p), h('div', { class: 'grow' }, h('strong', null, p.name), h('div', { class: 'muted sm mono' }, p.id)), badge(p.connected ? 'CONNECTED' : 'UNKNOWN', p.connected ? t('prov.connected') : t('prov.disconnected'))),
+    h('div', { class: 'prov-tags' }, h('span', { class: 'badge' }, t('class.' + (p.classification || 'UNKNOWN'))), (p.tags || []).map((x) => h('span', { class: 'badge' }, x))),
+    h('div', { class: 'mini-stats' }, h('div', null, h('b', null, fmt.num(p.discovered)), h('span', null, t('prov.discovered'))), h('div', null, h('b', null, fmt.num(p.healthy)), h('span', null, t('prov.healthy'))), h('div', null, h('b', null, fmt.num(p.enabled)), h('span', null, t('prov.enabled')))),
     h('div', { class: 'muted sm' }, t('prov.lastChecked') + ': ' + fmt.time(p.lastChecked)),
     h('div', { class: 'row', style: { marginTop: '12px' } }, h('button', { class: 'btn sm primary', onclick: () => addKeyWizard({ providerId: p.id }) }, t('prov.addKey')),
       p.connections ? h('button', { class: 'btn sm', onclick: () => goModels() }, t('prov.models')) : null,
@@ -41,9 +41,9 @@ function providerCard(p) {
 }
 function connCard(c) {
   const s = c.stats; const act = guard(async (fn) => { await fn(); await renderProviders(root); });
-  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('strong', null, c.name), h('div', { class: 'muted sm' }, c.provider.name)), stateBadge(c.status === 'VALID' ? c.providerHealth : c.status)),
-    h('div', { class: 'mono sm', style: { margin: '8px 0' }, dir: 'ltr' }, c.keyMask),
-    h('div', { class: 'row sm' }, h('span', null, `${t('prov.discovered')}: ${s.discovered}`), h('span', null, `${t('prov.healthy')}: ${s.healthy}`), h('span', null, `${t('prov.failed')}: ${s.failed}`), h('span', null, `${t('prov.enabled')}: ${s.enabled}`)),
+  return h('div', { class: 'card conn-card' }, h('div', { class: 'row nowrap' }, provLogo(c.provider), h('div', { class: 'grow' }, h('strong', null, c.name), h('div', { class: 'muted sm' }, c.provider.name)), stateBadge(c.status === 'VALID' ? c.providerHealth : c.status)),
+    h('div', { class: 'key-mask' }, icon('key', { size: 13 }), c.keyMask),
+    h('div', { class: 'mini-stats' }, [['prov.discovered', s.discovered], ['prov.healthy', s.healthy], ['prov.failed', s.failed], ['prov.enabled', s.enabled]].map(([k, v]) => h('div', null, h('b', null, fmt.num(v)), h('span', null, t(k))))),
     h('div', { class: 'muted sm' }, `${t('prov.validated')}: ${fmt.time(c.lastValidatedAt)} · ${t('prov.lastChecked')}: ${fmt.time(c.lastHealthAt)}`), c.lastError ? h('div', { class: 'sm', style: { color: 'var(--bad)' } }, c.lastError) : null,
     h('div', { class: 'row', style: { marginTop: '10px' } },
       h('button', { class: 'btn sm', onclick: (e) => act(async () => { e.target.disabled = true; e.target.textContent = t('prov.testing'); const r = await POST(`/connections/${c.id}/test`, {}); toast(r.status === 'VALID' ? t('prov.testOk') : t('prov.testFail') + ': ' + (r.lastError || r.status), r.status === 'VALID' ? 'ok' : 'err'); }) }, t('prov.test')),
@@ -93,10 +93,10 @@ export function addKeyWizard(pre = {}) {
   }
   function showResults() {
     const pv = st.preview, hl = st.health, s = hl.summary; st.step = 'results';
-    const healthy = pv.models.filter((x) => hl.models[x.modelId] && hl.models[x.modelId].state === 'HEALTHY'); st.enabled = new Set(); nameIn.value = `${pv.provider.name} #${data.connections.filter((c) => c.providerId === pv.provider.id).length + 1}`;
-    const rows = pv.models.map((x) => { const hs = hl.models[x.modelId] || { state: 'UNKNOWN' }; const cb = h('input', { type: 'checkbox', 'aria-label': x.modelId, checked: false, onchange: (e) => { e.target.checked ? st.enabled.add(x.modelId) : st.enabled.delete(x.modelId); count.textContent = st.enabled.size; } });
+    const healthy = pv.models.filter((x) => hl.models[x.modelId] && hl.models[x.modelId].state === 'HEALTHY'); st.enabled = new Set(healthy.map((x) => x.modelId)); nameIn.value = `${pv.provider.name} #${data.connections.filter((c) => c.providerId === pv.provider.id).length + 1}`;
+    const rows = pv.models.map((x) => { const hs = hl.models[x.modelId] || { state: 'UNKNOWN' }; const cb = h('input', { type: 'checkbox', 'aria-label': x.modelId, checked: st.enabled.has(x.modelId), onchange: (e) => { e.target.checked ? st.enabled.add(x.modelId) : st.enabled.delete(x.modelId); count.textContent = st.enabled.size; } });
       return h('tr', null, h('td', null, cb), h('td', null, h('strong', null, x.name), h('div', { class: 'muted sm mono' }, x.modelId)), h('td', null, stateBadge(hs.state), hs.error && hs.state !== 'HEALTHY' ? h('div', { class: 'muted sm' }, hs.error.slice(0, 80)) : null), h('td', null, fmt.ms(hs.latencyMs)), h('td', null, capChips(x.capabilities)), h('td', null, x.contextWindow ? fmt.num(x.contextWindow) : t('common.unknown'))); });
-    const count = h('b', null, '0');
+    const count = h('b', null, String(st.enabled.size));
     clear(body).append(h('div', { class: 'kv' }, kv(t('wiz.provider'), pv.provider.name), kv(t('wiz.confidence'), pv.detection.confidence), kv(t('wiz.auth'), t('state.VALID')), kv(t('wiz.found'), pv.modelCount), kv(t('wiz.healthyN'), s.healthy), kv(t('wiz.degradedN'), s.degraded), kv(t('wiz.unavailableN'), s.unavailable + s.timeout + s.rateLimited + s.authFailed), kv(t('wiz.untestedN'), s.unknown)),
       pv.detection.method === 'auto-detect' ? h('p', { class: 'muted sm' }, t('wiz.detectedVia', { list: (pv.detection.attempted || []).map((a) => a.id).join(', ') })) : null,
       field(t('wiz.connName'), nameIn, t('wiz.connNameHint')), h('div', { class: 'row', style: { margin: '10px 0' } }, h('strong', null, t('wiz.chooseModels')), h('span', { class: 'muted sm' }, t('wiz.chooseHint')), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => { healthy.forEach((x) => st.enabled.add(x.modelId)); body.querySelectorAll('tbody input').forEach((c, i) => { c.checked = st.enabled.has(pv.models[i].modelId); }); count.textContent = st.enabled.size; } }, t('wiz.selectHealthy')), h('span', null, t('wiz.selected') + ': ', count)),

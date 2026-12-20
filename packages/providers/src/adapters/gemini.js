@@ -37,7 +37,8 @@ function payload(req) {
   return JSON.stringify(b);
 }
 const textFrom = (d) => ((d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('');
-const usageOf = (u) => u && u.promptTokenCount != null ? { input: u.promptTokenCount, output: u.totalTokenCount != null ? u.totalTokenCount - u.promptTokenCount : (u.candidatesTokenCount || 0), total: u.totalTokenCount ?? u.promptTokenCount + (u.candidatesTokenCount || 0) } : null;
+/** Gemini 2.5+ caches repeated prefixes implicitly and reports them as cachedContentTokenCount. */
+const usageOf = (u) => { if (!u || u.promptTokenCount == null) return null; const out = { input: u.promptTokenCount, output: u.totalTokenCount != null ? u.totalTokenCount - u.promptTokenCount : (u.candidatesTokenCount || 0), total: u.totalTokenCount ?? u.promptTokenCount + (u.candidatesTokenCount || 0) }; if (u.cachedContentTokenCount) out.cachedInput = u.cachedContentTokenCount; return out; };
 
 async function chat(c, req) {
   const { data } = await request(`${base(c)}/models/${encodeURIComponent(req.model)}:generateContent`, { method: 'POST', headers: hdr(c), body: payload(req), signal: req.signal,

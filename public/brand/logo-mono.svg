@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="MAXMIND AI">
+  <mask id="mm-knock" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+    <rect width="64" height="64" rx="15" fill="#fff"/>
+    <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M15 46.5 23.5 19.5 32 36l8.5-16.5L49 46.5" stroke-width="5.2"/>
+      <path d="M32 36v10.5" stroke-width="2.4"/>
+    </g>
+    <g fill="#000">
+      <circle cx="15" cy="46.5" r="3.7"/>
+      <circle cx="49" cy="46.5" r="3.7"/>
+      <circle cx="32" cy="36" r="3.4"/>
+      <circle cx="32" cy="47.5" r="2.2"/>
+      <path d="M47.5 7.5c.55 2.75 1.75 3.95 4.5 4.5-2.75.55-3.95 1.75-4.5 4.5-.55-2.75-1.75-3.95-4.5-4.5 2.75-.55 3.95-1.75 4.5-4.5z"/>
+    </g>
+  </mask>
+  <rect width="64" height="64" rx="15" fill="currentColor" mask="url(#mm-knock)"/>
+</svg>

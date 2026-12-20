@@ -69,6 +69,8 @@ test('CRITICAL ACCEPTANCE: key → discover → health → disable A / enable B 
   assert.ok(complex.text.length > 0 && !/Candidate answer/.test(complex.text), 'one clean final answer, no concatenated drafts');
   // 18: usage recorded
   const mon = (await c.get('/api/monitor')).json; assert.ok(mon.requests.total >= 2); assert.ok(mon.requests.tokens.total > 0); assert.ok(mon.modelCalls.ok >= 3);
+  const sav = (await c.get('/api/savings?days=7')).json; assert.ok(sav.totals.requests >= 2); assert.ok(sav.totals.originalTokens >= sav.totals.savedTokens); assert.ok(Array.isArray(sav.daily) && sav.daily.length >= 1); assert.equal(sav.estimated, true);
+  assert.ok(complex.done.details.savings && typeof complex.done.details.savings.savedTokens === 'number', 'every answer reports its savings');
   // 19-21: chat saved and survives reload
   const list = (await c.get('/api/chats')).json.chats; assert.ok(list.length >= 2);
   const full = (await c.get(`/api/chats/${complex.done.chatId}`)).json; assert.equal(full.messages.length, 2); assert.equal(full.messages[1].role, 'assistant'); assert.ok(full.messages[1].meta.requestDetails.tokens.total > 0);
@@ -77,9 +79,9 @@ test('CRITICAL ACCEPTANCE: key → discover → health → disable A / enable B 
   for (const p of ['/api/connections', '/api/models', '/api/providers', '/api/monitor', '/api/map', '/api/audit?limit=500', '/api/agents', '/api/settings', '/api/auth/me', `/api/chats/${complex.done.chatId}`]) {
     const x = await c.get(p); for (const s of secrets) assert.ok(!x.text.includes(s), `${p} leaked a key`);
   }
-  const dump = JSON.stringify(app.ctx.db.all('SELECT * FROM provider_credentials')) + JSON.stringify(app.ctx.db.all('SELECT * FROM audit_log')) + JSON.stringify(app.ctx.db.all('SELECT detection, last_error, key_mask FROM connections'));
+  const dump = JSON.stringify(await app.ctx.db.all('SELECT * FROM provider_credentials')) + JSON.stringify(await app.ctx.db.all('SELECT * FROM audit_log')) + JSON.stringify(await app.ctx.db.all('SELECT detection, last_error, key_mask FROM connections')) + JSON.stringify(await app.ctx.db.all('SELECT * FROM pending_previews'));
   for (const s of secrets) assert.ok(!dump.includes(s), 'plaintext key found in database');
-  assert.equal(app.ctx.connections.credential(conn.id), 'providerA-key-0001', 'server can decrypt its own credential');
+  assert.equal(await app.ctx.connections.credential(conn.id), 'providerA-key-0001', 'server can decrypt its own credential');
   const audit = (await c.get('/api/audit')).json.events.map((e) => e.event);
   for (const ev of ['login', 'password_change', 'api_key_added', 'provider_connected', 'model_enabled', 'model_disabled']) assert.ok(audit.includes(ev), 'audit has ' + ev);
 });
@@ -135,7 +137,7 @@ test('user isolation, file validation, memory, chat management', async (t) => {
   const c = await readyClient(app.base); const r = await addConnection(c, P, { enable: ['iso-1'] }); const connId = r.saved.json.id;
   const ans = await c.chat({ text: 'secret chat content' });
   // second user created directly in DB
-  const { hashPassword } = require('../src/crypto'); app.ctx.db.run('INSERT INTO users(id,username,password_hash,must_change_password,created_at) VALUES(?,?,?,0,?)', 'u2', 'bob', hashPassword('Bobs-password-99'), Date.now());
+  const { hashPassword } = require('../src/crypto'); await app.ctx.db.run('INSERT INTO users(id,username,password_hash,must_change_password,created_at) VALUES(?,?,?,0,?)', 'u2', 'bob', hashPassword('Bobs-password-99'), Date.now());
   const b = client(app.base); assert.equal((await b.login('bob', 'Bobs-password-99')).status, 200);
   assert.equal((await b.get(`/api/chats/${ans.done.chatId}`)).status, 404); assert.equal((await b.get('/api/chats')).json.chats.length, 0);
   assert.equal((await b.post(`/api/connections/${connId}/test`)).status, 404); assert.equal((await b.del(`/api/connections/${connId}`)).status, 404);

@@ -9,6 +9,7 @@ const MODELS = [
   { id: 'mock-fast', vision: false }, { id: 'mock-smart', vision: false }, { id: 'mock-vision', vision: true }, { id: 'mock-broken', vision: false }
 ];
 const approx = (s) => Math.ceil(String(s).length / 4);
+const SEEN = new Set();
 const bad = (c) => c.apiKey !== 'mock-valid-key' && !/^mock-/.test(c.apiKey || '');
 async function listModels(c) {
   if (bad(c)) throw new ProviderError('AUTH_FAILED', 'Invalid mock key', { httpStatus: 401 });
@@ -22,7 +23,9 @@ async function chat(c, req) {
   const last = flat(req.messages[req.messages.length - 1]);
   const content = `[MOCK:${req.model}] ${/^Reply with the single word/.test(last) ? 'ok' : 'Mock answer to: ' + last.slice(0, 200)}`;
   const input = approx(JSON.stringify(req.messages) + (req.system || '')), output = approx(content);
-  return { content, finishReason: 'stop', usage: { input, output, total: input + output, mock: true } };
+  // demo of provider prompt caching: a repeated prefix (system + all but the last message) is reported as cached
+  const prefix = (req.system || '') + JSON.stringify(req.messages.slice(0, -1)); const cachedInput = SEEN.has(prefix) ? approx(prefix) : 0; SEEN.add(prefix); if (SEEN.size > 500) SEEN.clear();
+  return { content, finishReason: 'stop', usage: { input, output, total: input + output, mock: true, ...(cachedInput ? { cachedInput } : {}) } };
 }
 async function streamChat(c, req, onDelta) { const r = await chat(c, req); for (const w of r.content.split(/(\s+)/)) if (w) onDelta(w); return r; }
 const healthCheck = async (c, id) => { try { await chat(c, { model: id, messages: [{ role: 'user', content: 'Reply with the single word: ok' }] }); return { state: 'HEALTHY', latencyMs: 1, httpStatus: 200, error: null }; } catch (e) { return { state: e.kind === 'AUTH_FAILED' ? 'AUTH_FAILED' : 'DEGRADED', latencyMs: 1, httpStatus: e.httpStatus || null, error: e.message }; } };
