@@ -11,7 +11,8 @@ function loadDotenv(file) {
   }
 }
 function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
-  loadDotenv(path.join(root, '.env'));
+  const home = path.resolve(process.env.MAXMIND_HOME || root); // user data (.env, database, projects); the desktop build keeps it outside the app folder
+  loadDotenv(path.join(home, '.env'));
   const e = { ...process.env, ...overrides };
   const errors = [];
   const isProd = e.NODE_ENV === 'production';
@@ -27,18 +28,18 @@ function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
   const isPg = /^postgres(ql)?:\/\//i.test(rawUrl);
   let dbUrl, ephemeral = false;
   if (isPg) dbUrl = rawUrl.trim();
-  else if (rawUrl) { const p = rawUrl.replace(/^file:/, ''); dbUrl = p === ':memory:' ? ':memory:' : path.resolve(root, p); }
+  else if (rawUrl) { const p = rawUrl.replace(/^file:/, ''); dbUrl = p === ':memory:' ? ':memory:' : path.resolve(home, p); }
   else if (serverless) { dbUrl = path.join(require('os').tmpdir(), 'maxmind.db'); ephemeral = true; }  // no database attached: works, but resets on cold starts
-  else dbUrl = path.resolve(root, 'data/maxmind.db');
+  else dbUrl = path.resolve(home, 'data/maxmind.db');
   const num = (k, d) => { const v = e[k] === undefined || e[k] === '' ? d : Number(e[k]); if (!Number.isFinite(v)) errors.push(`${k} must be a number`); return v; };
   const uploadMb = serverless ? Math.min(num('MAX_UPLOAD_MB', 3), 3) : num('MAX_UPLOAD_MB', 10); // Vercel caps request bodies at 4.5 MB (base64 adds 33%)
   const cfg = {
-    root, isProd, mock, serverless, port: num('PORT', 3000), encKey, authSecret: e.AUTH_SECRET,
+    root, home, localTools: !serverless && e.LOCAL_TOOLS !== '0', isProd, mock, serverless, port: num('PORT', 3000), host: e.HOST || undefined, desktopToken: e.MAXMIND_DESKTOP_TOKEN && e.MAXMIND_DESKTOP_TOKEN.length >= 32 ? e.MAXMIND_DESKTOP_TOKEN : null, idleExitMs: num('MAXMIND_IDLE_EXIT_MINUTES', 0) * 60000, encKey, authSecret: e.AUTH_SECRET,
     dbPath: dbUrl, db: { url: dbUrl, dialect: isPg ? 'postgres' : 'sqlite', ephemeral },
     allowInsecureLocal: e.ALLOW_INSECURE_LOCAL === '1', cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === '1' : (isProd || serverless),
     cronSecret: e.CRON_SECRET || null,
     healthTtlMs: num('HEALTH_TTL_MINUTES', 30) * 60000, healthMaxModels: num('HEALTHCHECK_MAX_MODELS', 40), maxUploadBytes: uploadMb * 1048576,
-    uploadDir: path.resolve(root, e.UPLOAD_DIR || 'data/uploads'), sessionHours: num('SESSION_HOURS', 24 * 7), defaultPassword: 'MaxMind AI 2026',
+    uploadDir: path.resolve(home, e.UPLOAD_DIR || 'data/uploads'), sessionHours: num('SESSION_HOURS', 24 * 7), defaultPassword: 'MaxMind AI 2026',
     maxcoderPort: num('MAXCODER_PORT', 5055), pythonBin: e.PYTHON_BIN || null,
     localFallback: e.MAXCODER_FALLBACK !== '0'
   };

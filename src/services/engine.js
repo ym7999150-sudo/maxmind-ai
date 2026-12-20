@@ -14,11 +14,13 @@ const LOCAL = {
   en: { remembered: 'Saved to your memory.', stopped: 'Generation stopped.', cacheNote: 'Answer reused from cache.' },
   ar: { remembered: 'تم الحفظ في ذاكرتك.', stopped: 'تم إيقاف التوليد.', cacheNote: 'تمت إعادة استخدام إجابة من الكاش.' }
 };
-const REMEMBER = /^\s*(?:remember(?: that|:)?|تذكر(?: أن| ان|:)?|افتكر(?: إن| ان)?)\s+(.{3,400})$/is;
+const REMEMBER = /^\s*(?:remember(?: that|:)?\s|(?:تذكر|افتكر|احفظ|سجل|سجّل)ي?(?:\s+(?:عندك|عني))?\s+(?:أن|ان|إن)\s|(?:تذكر|افتكر|احفظ)ي?(?:\s*:|(?=\s+(?:اني|إني|أني|اسمي|إسمي|عنواني|شغلي|رقمي|عمري|عيد ميلادي))))\s*(.{3,400})$/is;
+const LEARN_SYSTEM = 'You maintain one short skill note that lets an assistant resume this conversation later with full context. Output exactly: first line "NAME: <2-4 word topic>", second line "DESC: <one sentence>", then the note (max 250 words) with the user goal, decisions, preferences, facts, current state and next steps. Merge the previous note. Use the conversation language. Never include passwords or keys.';
+const { isCut, fitMax, joinCut, CONTINUE } = require('./agent/output');
 const AGREE = 0.86; // two drafts this similar need no review/synthesis round
 
 function createEngine(ctx) {
-  const { db, cfg, connections, files, memory, chats } = ctx;
+  const { db, cfg, connections, files, memory, chats, skills } = ctx;
 
   const nextSeq = async (chatId) => (await db.get('SELECT COALESCE(MAX(seq),0)+1 n FROM messages WHERE chat_id=?', chatId)).n;
   async function addMessage(chatId, role, content, meta) {
@@ -40,7 +42,26 @@ function createEngine(ctx) {
   }
 
   /** One provider call with real measurement, logging and live-health feedback. */
-  async function callModel(userId, chatId, cand, role, req, { stream = false, onDelta, signal } = {}) {
+  const fitted = new Map(); // model -> largest output limit it accepts
+  async function callModel(userId, chatId, cand, role, req, o = {}) {
+    let max = Math.min(req.maxTokens || 64000, fitted.get(cand.key) || Infinity);
+    if (cand.contextWindow) max = Math.max(512, Math.min(max, cand.contextWindow - TE.estimateTokens(req.system || '') - req.messages.reduce((a, m) => a + TE.msgTokens(m), 0) - 500));
+    for (let i = 0; ; i++) {
+      try { return await callOnce(userId, chatId, cand, role, { ...req, maxTokens: max }, o, i < 8); }
+      catch (e) { const next = i < 8 && e.kind === 'INVALID_REQUEST' && !e.started ? fitMax(e.message, max) : null; if (!next) throw e; max = next; if (e.httpStatus !== 402) fitted.set(cand.key, next); }
+    }
+  }
+  /** Keep asking until the answer is really finished or the user's output limit is reached. */
+  async function finish(r, next, limit, deadline, onDelta) {
+    let used = r.usage.output;
+    for (let i = 0; isCut(r.finishReason) && used < limit && i < 60 && Date.now() < deadline; i++) {
+      const n = await next(r.content); if (!n) break; const add = joinCut(r.content, n.content); if (!add.trim()) break; if (onDelta) onDelta(add);
+      used += n.usage.output; r = { ...n, content: r.content + add };
+    }
+    return r;
+  }
+  async function callOnce(userId, chatId, cand, role, req, { stream = false, onDelta, signal } = {}, probing = false) {
+    let started = false;
     const def = await connections.defFor(userId, cand.providerId); const adapter = getAdapter(def);
     const conn = connections.connOf(def, await connections.credential(cand.connectionId));
     const t0 = Date.now();
@@ -49,8 +70,8 @@ function createEngine(ctx) {
       const full = { ...req, model: cand.modelId, signal };
       if (stream && adapter.streamChat) {
         let any = false;
-        try { out = await adapter.streamChat(conn, full, (d) => { any = true; onDelta(d); }); }
-        catch (e) { if (!any && e instanceof ProviderError && e.kind === 'INVALID_REQUEST') { out = await adapter.chat(conn, full); onDelta(out.content); } else throw e; }
+        try { out = await adapter.streamChat(conn, full, (d) => { if (signal && signal.aborted) throw new ProviderError('ABORTED', 'Aborted'); any = true; started = true; onDelta(d); }); }
+        catch (e) { if (!any && e instanceof ProviderError && e.kind === 'INVALID_REQUEST' && !(probing && fitMax(e.message, req.maxTokens))) { out = await adapter.chat(conn, full); onDelta(out.content); } else throw e; }
       } else out = await adapter.chat(conn, full);
       if (!out.content || !out.content.trim()) throw new ProviderError('INVALID_REQUEST', 'Model returned an empty response');
       const latencyMs = Date.now() - t0; let usage = out.usage; let measured = !!usage && !usage.mock;
@@ -62,6 +83,7 @@ function createEngine(ctx) {
       await db.run('INSERT INTO model_usage(id,user_id,model_pk,connection_id,chat_id,role,status,latency_ms,input_tokens,output_tokens,measured,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', db.id(), userId, cand.key, cand.connectionId, chatId, role, 'OK', latencyMs, usage.input, usage.output, measured ? 1 : 0, Date.now());
       return { content: out.content, usage, measured, latencyMs, finishReason: out.finishReason };
     } catch (e) {
+      e.started = started; if (probing && e.kind === 'INVALID_REQUEST' && !started && fitMax(e.message, req.maxTokens)) throw e; // only our limit was wrong, the model is fine
       const aborted = e instanceof ProviderError && e.kind === 'ABORTED';
       const latencyMs = Date.now() - t0;
       if (!aborted) {
@@ -153,7 +175,7 @@ function createEngine(ctx) {
 
     // --- context (token engine): stable, append-only prefix so provider prompt caches keep hitting
     const primaryKey = (plan.steps[0] || {}).key; const ratio = primaryKey ? await ratioFor(primaryKey) : 1;
-    const outBudget = tk.adaptiveOutput ? TE.adaptiveMaxTokens(task, settings.chat.maxOutputTokens) : settings.chat.maxOutputTokens;
+    const outBudget = settings.chat.maxOutputTokens;
     const concise = tk.concise ? TE.conciseHint(task, settings.language) : null;
     const budget = { maxInputTokens: tk.maxInputTokens, maxOutputTokens: outBudget, priority: tk.priority };
     const upto = chat.summary_upto || 0;
@@ -163,8 +185,10 @@ function createEngine(ctx) {
       cacheFriendly: tk.cacheFriendly !== false, compressHistory: tk.compressHistory !== false, ratio });
     const fullOriginal = history.reduce((a, m) => a + TE.msgTokens(m), 0);
     const baseMessages = (ctxBuilt.messages.length && ctxBuilt.messages[ctxBuilt.messages.length - 1].role === 'user') ? ctxBuilt.messages.slice(0, -1) : ctxBuilt.messages;
+    const sk = opts.hidden ? { block: '', names: [] } : await skills.blockFor(userId, trimmed, chatId);
     const userContent = (withDocs) => {
       let t = trimmed;
+      if (sk.block) t += '\n\n' + sk.block;
       if (ctxBuilt.retrievedBlock) t += '\n\n' + ctxBuilt.retrievedBlock;
       if (withDocs && docBlocks.length) t += '\n\n' + docBlocks.map((d) => `[Attached file: ${d.name}${d.truncated ? ' — relevant excerpts' : ''}]\n${d.text}`).join('\n\n');
       if (!withDocs || !hasImage) return t;
@@ -181,6 +205,8 @@ function createEngine(ctx) {
     const record = (role, cand, r, status, extra = {}) => calls.push({ role, key: cand.key, label: label(cand), status, latencyMs: r ? r.latencyMs : null, tokens: r ? r.usage : null, measured: r ? r.measured : null, finishReason: r ? r.finishReason : null, ...extra });
     const tryCall = async (role, cand, req, o) => { try { const r = await callModel(userId, chatId, cand, role, req, { ...o, signal }); record(role, cand, r, 'OK', { conclusion: conclusion(role, r.content) }); return r; }
       catch (e) { if (e instanceof ProviderError && e.kind === 'ABORTED') throw e; record(role, cand, null, 'FAILED', { error: e.message, errorKind: e.kind }); failures.push({ role, label: label(cand), error: e.message, kind: e.kind }); return null; } };
+    const deadline = started + (cfg.serverless ? 230000 : 3600000);
+    const extend = (role, cand, req, r, live) => finish(r, (sofar) => tryCall(role + '+', cand, { ...req, messages: [...req.messages, { role: 'assistant', content: sofar }, { role: 'user', content: CONTINUE }] }, { stream: true, onDelta: () => {} }), budget.maxOutputTokens, deadline, live ? onDelta : null);
     const stepCand = (s) => byKey.get(s.key);
     const fallbackPool = (exclude) => scored.map((s) => s.candidate).filter((c) => !exclude.includes(c.key));
     const fallbackAllowed = mode === 'auto' || mode === 'smart';
@@ -195,10 +221,10 @@ function createEngine(ctx) {
         let cand = stepCand(primaryStep); let r = await tryCall(primaryStep.role, cand, mkReq(primaryStep.role, ROLE_HINT[primaryStep.role]), { stream: true, onDelta });
         const tried = [cand.key];
         while (!r && !streamed && fallbackAllowed && tried.length < 3) { const next = fallbackPool(tried)[0]; if (!next) break; tried.push(next.key); emit('stage', { key: 'fallback', model: label(next) }); cand = next; r = await tryCall('primary(fallback)', next, mkReq('primary'), { stream: true, onDelta }); }
-        if (r) { final = r.content; finalCand = cand; }
+        if (r) { r = await extend(primaryStep.role, cand, mkReq(primaryStep.role, ROLE_HINT[primaryStep.role]), r, true); final = r.content; finalCand = cand; }
       } else {
         emit('stage', { key: 'drafting', models: workerSteps.map((s) => s.label) });
-        let drafts = (await Promise.all(workerSteps.map(async (s) => { const cand = stepCand(s); const r = await tryCall(s.role, cand, mkReq(s.role, ROLE_HINT[s.role]), { stream: false }); return r ? { step: s, cand, r } : null; }))).filter(Boolean);
+        let drafts = (await Promise.all(workerSteps.map(async (s) => { const cand = stepCand(s); const r = await tryCall(s.role, cand, { ...mkReq(s.role, ROLE_HINT[s.role]), maxTokens: Math.min(16000, budget.maxOutputTokens) }, { stream: false }); return r ? { step: s, cand, r } : null; }))).filter(Boolean);
         if (!drafts.length && fallbackAllowed) { const next = fallbackPool(workerSteps.map((s) => s.key))[0]; if (next) { emit('stage', { key: 'fallback', model: label(next) }); const r = await tryCall('primary(fallback)', next, mkReq('primary'), { stream: false }); if (r) drafts = [{ step: { role: 'primary', key: next.key, label: label(next) }, cand: next, r }]; } }
         if (!drafts.length) throw new MaxMindError('ALL_MODELS_FAILED', 'All selected models failed. See details.', { status: 502, details: failures });
         // token saver: independent drafts that already agree need no review/synthesis round
@@ -214,13 +240,13 @@ function createEngine(ctx) {
         }
         const ok = findings !== null && /^ok[.!\s]*$/i.test(findings);
         const bestDraft = drafts[0];
-        if ((agree && !opts.critical) || (drafts.length === 1 && (findings === null || ok))) { final = bestDraft.r.content; finalCand = bestDraft.cand; emit('delta', { text: final }); streamed = true; }
+        if ((agree && !opts.critical) || (drafts.length === 1 && (findings === null || ok))) { bestDraft.r = await extend(bestDraft.step.role, bestDraft.cand, mkReq(bestDraft.step.role, ROLE_HINT[bestDraft.step.role]), bestDraft.r, false); final = bestDraft.r.content; finalCand = bestDraft.cand; emit('delta', { text: final }); streamed = true; }
         else {
           const sc = (synthStep && stepCand(synthStep)) || bestDraft.cand;
           emit('stage', { key: 'synthesizing', model: label(sc) });
           const sq = { system: SYNTH_SYSTEM, messages: [{ role: 'user', content: `User request:\n${TE.compressText(trimmed, 3000)}\n\n` + drafts.map((d, i) => `Candidate answer ${i + 1}${drafts.length > 1 ? ` (${d.step.role})` : ''}:\n${TE.compressText(d.r.content, 6000)}`).join('\n\n') + (findings && !ok ? `\n\nReviewer findings:\n${findings}` : '') }], maxTokens: budget.maxOutputTokens, cache: cacheHint };
-          const sr = await tryCall('synthesizer', sc, sq, { stream: true, onDelta });
-          if (sr) { final = sr.content; finalCand = sc; }
+          let sr = await tryCall('synthesizer', sc, sq, { stream: true, onDelta });
+          if (sr) { sr = await extend('synthesizer', sc, sq, sr, true); final = sr.content; finalCand = sc; }
           else { final = bestDraft.r.content; finalCand = bestDraft.cand; emit('delta', { text: final }); streamed = true; failures.push({ role: 'synthesizer', note: 'synthesis failed; best draft returned' }); }
         }
       }
@@ -254,7 +280,7 @@ function createEngine(ctx) {
       primary: primaryLabel(plan), reviewer: (plan.steps.find((s) => s.role === 'reviewer') || {}).label || null, synthesizer: finalCand ? label(finalCand) : null,
       tokens: { input: tot.input, output: tot.output, total: tot.input + tot.output, measured, cachedInput: tot.cached || 0 }, estimatedCost: costKnown ? +cost.toFixed(6) : null, costKnown,
       cache: cacheable ? 'MISS' : 'OFF', compressionPct: ctxBuilt.stats.compressionPct, context: ctxBuilt.stats, latencyMs: Date.now() - started, stopped,
-      outputBudget: budget.maxOutputTokens, truncated: /length|max_tokens|MAX_TOKENS/i.test(String(finishReason || '')), skippedRounds,
+      outputBudget: budget.maxOutputTokens, truncated: isCut(finishReason), skills: sk.names, skippedRounds,
       savings: { ...savings, skippedCalls: skippedRounds },
       routing: { task: routing.task, mode, notes: plan.notes, top: routing.candidates.slice(0, 3), excluded: routing.excluded.slice(0, 10) }
     };
@@ -268,7 +294,14 @@ function createEngine(ctx) {
     await maintainSummary(chatId, settings, ratio);
     if (!opts.chatId && !opts.regenerateOf) await db.run('UPDATE chats SET title=? WHERE id=? AND title=?', trimmed.slice(0, 60).replace(/\s+/g, ' '), chatId, trimmed.slice(0, 60));
     emit('done', { chatId, messageId: mid, userMessageId: userMsgId, content, details });
+    if (settings.skills.autoLearn && finalCand && !stopped && !opts.hidden) { const job = learnChat(userId, chatId, finalCand, history.length + 2).catch(() => {}); if (cfg.serverless) { try { require('@vercel/functions').waitUntil(job); } catch { await job; } } }
     return { chatId, messageId: mid, details };
+  }
+  /** Every third exchange the model refreshes this chat's own skill, so a resumed chat keeps its context. One small call. */
+  async function learnChat(userId, chatId, cand, n) {
+    if (n < 6 || n % 6 > 1) return; const all = (await histOf(chatId)).slice(-10); const old = (await skills.list(userId)).find((s) => s.chatId === chatId); if (old && !old.enabled) return;
+    const r = await callModel(userId, chatId, cand, 'skill', { system: LEARN_SYSTEM, messages: [{ role: 'user', content: (old ? 'Previous note:\n' + old.content + '\n\n' : '') + 'Conversation:\n' + all.map((m) => m.role + ': ' + TE.compressText(m.content, 1500, { history: true })).join('\n\n') }], maxTokens: 1200 });
+    const m = r.content.match(/NAME:\s*(.+)\n+\s*DESC:\s*(.+)\n([\s\S]+)/); if (m) await skills.save(userId, { name: m[1], description: m[2], content: m[3], source: 'auto', chatId });
   }
 
   /**
@@ -317,6 +350,6 @@ function createEngine(ctx) {
     if (!r || r.status === 'UNSUPPORTED') throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'Provider does not support transcription.', { status: 501 });
     return { text: r.text, model: label(cand) };
   }
-  return { send, generateImage, transcribe, addMessage, histOf };
+  return { send, callModel, generateImage, transcribe, addMessage, histOf };
 }
 module.exports = { createEngine };

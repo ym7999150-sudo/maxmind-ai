@@ -1,0 +1,11 @@
+'use strict';
+// Manual demo provider: node test/fake-coder.js  (OpenAI-style server on :4455, key "good-key"). Builds a tiny page, then runs a command.
+const http = require('http');
+const page = '<tool name="write_file">\n<arg name="path">site/index.html</arg>\n<arg name="content">\n<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1 id="t">قهوة الصبح</h1><script src="app.js"></script></body></html>\n</arg>\n</tool>\n<tool name="write_file">\n<arg name="path">site/style.css</arg>\n<arg name="content">\nbody { background: #3b2415; color: #ffe9c9; font: 40px sans-serif; text-align: center }\n</arg>\n</tool>\n<tool name="write_file">\n<arg name="path">site/app.js</arg>\n<arg name="content">\n// proves scripts run inside the sandbox\ndocument.getElementById("t").textContent += " ✓";\n</arg>\n</tool>';
+http.createServer((q, s) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {
+  if (q.url.endsWith('/models')) { s.writeHead(200); return s.end('{"data":[{"id":"demo-coder"}]}'); }
+  const j = JSON.parse(b); const m = j.messages.at(-1).content; const t = typeof m === 'string' ? m : m[0].text; if (j.max_tokens > 8192) { s.writeHead(400); return s.end('{"error":{"message":"max_tokens is too large. This model supports at most 8192 completion tokens."}}'); }
+  const a = /word: ok/.test(t) ? 'ok' : /exit code|declined/.test(t) ? 'خلصت. **الموقع جاهز** في `site/` وتقدر تنزّله ZIP.' : /Saved site/.test(t) ? 'الملفات جاهزة، هتأكد منها.\n<tool name="run_command">\n<arg name="command">Get-ChildItem site | Select-Object Name, Length</arg>\n</tool>' : 'هبني صفحة بسيطة.\n' + page;
+  const u = { prompt_tokens: 200, completion_tokens: 80, total_tokens: 280 }; if (!j.stream) { s.writeHead(200); return s.end(JSON.stringify({ choices: [{ message: { content: a }, finish_reason: 'stop' }], usage: u })); }
+  s.writeHead(200, { 'Content-Type': 'text/event-stream' }); let i = 0; const k = setInterval(() => { if (i < a.length) return s.write(`data: ${JSON.stringify({ choices: [{ delta: { content: a.slice(i, i += 30) } }] })}\n\n`); clearInterval(k); s.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: u })}\n\ndata: [DONE]\n\n`); }, 15);
+}); }).listen(4455, '127.0.0.1', () => console.log('demo provider on http://127.0.0.1:4455/v1'));

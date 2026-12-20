@@ -1,6 +1,7 @@
 import { h, $, clear, state, GET, POST, PUT, PATCH, toast, errMsg, renderMarkdown, download, fmt, modal, menu, closeMenu, iconBtn, kbd } from '../core.js';
 import { t, getLang } from '../i18n.js';
 import { icon, brandMark } from '../icons.js';
+import { dictate, say, listening, stopListening, voiceLabel, cycleVoiceLang } from '../voice.js';
 
 let msgs = [], busy = false, abortCtl = null, atts = [], listEl, scrollEl, inputEl, sendBtn, tokEl, toBottom, lastPayload = null, tts = null, stickBottom = true;
 let onChatsChanged = () => {}, onTitle = () => {};
@@ -43,8 +44,8 @@ export async function renderChat(root) {
   toBottom = h('button', { class: 'to-bottom', hidden: true, 'aria-label': t('chat.toBottom'), 'data-tip': t('chat.toBottom'), onclick: () => scrollDown(true) }, icon('arrowDown', { size: 18 }));
   const composer = h('div', { class: 'composer' }, h('div', { class: 'atts', id: 'atts' }), inputEl,
     h('div', { class: 'composer-bar' },
-      iconBtn('clip', t('chat.attachHint'), () => fileInput.click(), 'btn ghost icon'), h('button', { class: 'btn ghost icon', id: 'micBtn', 'aria-label': t('chat.voice'), 'data-tip': t('chat.voice'), onclick: toggleVoice }, icon('mic', { size: 17 })),
-      iconBtn('palette', t('chat.generateImage'), genImage, 'btn ghost icon'), fileInput, modeBtn, crit, h('button', { class: 'chip mc-chip', 'data-tip': t('mc.enterTip'), onclick: () => { location.hash = '#/train'; } }, icon('cpu', { size: 15 }), h('span', { class: 'lbl' }, 'MaxCoder')), h('span', { class: 'spacer' }), tokEl, sendBtn));
+      iconBtn('clip', t('chat.attachHint'), () => fileInput.click(), 'btn ghost icon'), h('span', { class: 'mic-grp' }, h('button', { class: 'btn ghost icon', id: 'micBtn', 'aria-label': t('chat.voice'), 'data-tip': t('chat.voice'), onclick: toggleVoice }, icon('mic', { size: 17 })), h('button', { class: 'vlang', type: 'button', 'data-tip': t('voice.langTip'), 'aria-label': t('voice.langTip'), onclick: async (e) => { const b = e.currentTarget; await cycleVoiceLang(); b.textContent = voiceLabel(); b.classList.remove('flip'); void b.offsetWidth; b.classList.add('flip'); } }, voiceLabel())), h('button', { class: 'chip talk-chip', id: 'talkChip', 'aria-pressed': String(talk), 'data-tip': t('voice.talkTip'), onclick: () => setTalk(!talk) }, h('span', { class: 'eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', { class: 'lbl' }, t('voice.talk'))),
+      iconBtn('palette', t('chat.generateImage'), genImage, 'btn ghost icon'), fileInput, modeBtn, outputBtn(), crit, h('button', { class: 'chip mc-chip', 'data-tip': t('mc.enterTip'), onclick: () => { location.hash = '#/train'; } }, icon('cpu', { size: 15 }), h('span', { class: 'lbl' }, 'MaxCoder')), h('span', { class: 'spacer' }), tokEl, sendBtn));
   const dock = h('div', { class: 'composer-dock' }, toBottom, composer, h('p', { class: 'composer-hint' }, t('chat.disclaimer')));
   const wrap = h('div', { class: 'chat' }, scrollEl, dock, h('div', { class: 'drop-zone', 'aria-hidden': 'true' }, icon('upload', { size: 30 }), t('chat.dropHere'), h('span', null, t('chat.dropSub'))));
   root.append(wrap);
@@ -56,6 +57,19 @@ export async function renderChat(root) {
   listEl.addEventListener('click', onListClick);
   renderList(); renderAtts(); paintTokens(); setBusy(busy);
   if (!matchMedia('(hover: none)').matches) inputEl.focus();
+}
+/* Output limit: a slider from 1K to 1M tokens (log scale). */
+const outLabel = (n) => n >= 1e6 ? '1M' : n >= 1000 ? Math.round(n / 1000) + 'K' : String(n);
+function outputBtn() {
+  const lbl = h('span', { class: 'lbl' }); const paint = () => { lbl.textContent = outLabel(state.settings.chat.maxOutputTokens); }; paint();
+  const b = h('button', { class: 'btn ghost sm', 'data-tip': t('out.label'), 'aria-label': t('out.label'), 'aria-expanded': 'false', onclick: (e) => {
+    e.stopPropagation(); const old = document.querySelector('.out-pop'); if (old) return old.remove(); closeMenu();
+    const val = h('b', { class: 'num' }, outLabel(state.settings.chat.maxOutputTokens)); const toN = (x) => { const n = Math.pow(10, 3 + x / 100 * 3); return x >= 100 ? 1e6 : Math.round(n / 1000) * 1000; };
+    const r = h('input', { type: 'range', dir: 'ltr', min: 0, max: 100, step: 1, value: Math.round((Math.log10(Math.max(1000, state.settings.chat.maxOutputTokens)) - 3) / 3 * 100), 'aria-label': t('out.label'), oninput: () => { state.settings.chat.maxOutputTokens = toN(+r.value); val.textContent = outLabel(toN(+r.value)); paint(); }, onchange: async () => { try { state.settings = await PUT('/settings', { chat: { maxOutputTokens: toN(+r.value) } }); paint(); } catch (er) { toast(errMsg(er), 'err'); } } });
+    const pop = h('div', { class: 'menu out-pop', role: 'dialog', 'aria-label': t('out.label') }, h('div', { class: 'row nowrap' }, h('b', { class: 'grow' }, t('out.label')), val), r, h('div', { class: 'row nowrap xs muted', dir: 'ltr' }, h('span', null, '1K'), h('span', { class: 'spacer' }), h('span', null, '1M')), h('p', { class: 'muted xs' }, t('out.sub'), ' ', t('out.cost')));
+    document.body.append(pop); const q = b.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(q.left, innerWidth - pop.offsetWidth - 8)) + 'px'; pop.style.top = Math.max(8, q.top - pop.offsetHeight - 8) + 'px'; r.focus();
+    const off = (ev) => { if (ev.type === 'keydown' ? ev.key === 'Escape' : !pop.contains(ev.target) && !b.contains(ev.target)) { pop.remove(); document.removeEventListener('mousedown', off, true); document.removeEventListener('keydown', off, true); } }; document.addEventListener('mousedown', off, true); document.addEventListener('keydown', off, true);
+  } }, icon('sliders', { size: 16 }), lbl); return b;
 }
 const MODE_ICON = { auto: 'sparkles', smart: 'team', manual: 'target', team: 'users' };
 function modeMenu(anchor) {
@@ -243,6 +257,7 @@ async function run(payload) {
   }
   if (state.chatId) { try { const c = await GET('/chats/' + state.chatId); msgs = c.messages; } catch { /* keep local */ } }
   renderList(); onChatsChanged(); onTitle();
+  if (talk) { const last = msgs[msgs.length - 1]; if (last && last.role === 'assistant') say(last.content).then(() => { if (talk && document.contains(inputEl) && !busy) toggleVoice(); }); }
 }
 
 /** One click: enable every healthy API model, then resend the question. */
@@ -263,25 +278,12 @@ function genImage() {
   const md = modal({ title: t('chat.generateImage'), ico: 'palette', body: ta, footer: [h('button', { class: 'btn', onclick: () => md.close() }, t('common.cancel')), go] });
 }
 
-/* ------------------------------------------------------------------ voice */
-let rec = null, mr = null;
+/* ------------------------------------------------------------------ voice: dictation (Arabic / English) and hands-free voice chat */
+let talk = false;
 function toggleVoice() {
-  const btn = $('#micBtn'); const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (rec) { rec.stop(); return; } if (mr) { mr.stop(); return; }
-  const vl = state.settings.voice.lang; const lang = vl === 'auto' ? (getLang() === 'ar' ? 'ar-EG' : 'en-US') : vl;
-  const on = (v) => { btn.classList.toggle('recording', v); btn.replaceChildren(icon(v ? 'stop' : 'mic', { size: 17 })); };
-  if (SR) {
-    rec = new SR(); rec.lang = lang; rec.interimResults = false; rec.onresult = (e) => { inputEl.value += (inputEl.value ? ' ' : '') + [...e.results].map((r) => r[0].transcript).join(' '); grow(); paintTokens(); inputEl.focus(); };
-    rec.onerror = (e) => toast(t('voice.error') + ': ' + e.error, 'err'); rec.onend = () => { rec = null; on(false); }; on(true); rec.start(); return;
-  }
-  if (navigator.mediaDevices && window.MediaRecorder) {
-    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-      const chunks = []; mr = new MediaRecorder(stream); mr.ondataavailable = (e) => chunks.push(e.data); on(true);
-      mr.onstop = async () => { stream.getTracks().forEach((x) => x.stop()); on(false); const blob = new Blob(chunks, { type: mr.mimeType }); mr = null;
-        try { const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); }); const r = await POST('/voice/transcribe', { audioBase64: b64, mime: blob.type }); inputEl.value += (inputEl.value ? ' ' : '') + r.text; grow(); paintTokens(); } catch (e) { toast(errMsg(e), 'err'); } };
-      mr.start();
-    }).catch(() => toast(t('voice.denied'), 'err')); return;
-  }
-  toast(t('voice.unavailable'), 'err');
+  const btn = $('#micBtn'); if (!btn) return;
+  dictate((txt) => { if (!document.contains(inputEl)) return; if (txt) { inputEl.value += (inputEl.value ? ' ' : '') + txt; grow(); paintTokens(); inputEl.focus(); if (talk && !busy) send(); } else if (talk) setTalk(false); },
+    (v) => { btn.classList.toggle('recording', v); btn.replaceChildren(icon(v ? 'stop' : 'mic', { size: 17 })); });
 }
+function setTalk(v) { talk = v; const c = $('#talkChip'); if (c) c.setAttribute('aria-pressed', String(v)); if (v && !listening()) toggleVoice(); if (!v) { stopListening(); speechSynthesis && speechSynthesis.cancel(); } }
 export { kbd };

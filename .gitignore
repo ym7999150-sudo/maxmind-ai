@@ -5,3 +5,5 @@ data/
 trainer/out/
 trainer/__pycache__/
 trainer/models/
+build/
+dist/

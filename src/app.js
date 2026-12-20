@@ -12,6 +12,8 @@ const { createFiles } = require('./services/files');
 const { createEngine } = require('./services/engine');
 const { createInsights } = require('./services/insights');
 const { createTrainer } = require('./services/trainer');
+const { createSkills } = require('./services/skills');
+const { createCode } = require('./services/code'); const { createGithub } = require('./services/github');
 const { buildRoutes } = require('./routes');
 const { errorHandler, limiter } = require('./http');
 
@@ -27,7 +29,7 @@ function createApp(cfg) {
   ctx.trainer = createTrainer(ctx); registerAdapter('maxcoder', ctx.trainer.adapter); registry.register(ctx.trainer.providerDef);
   ctx.auth = createAuth(ctx);
   ctx.connections = createConnections(ctx); ctx.chats = createChats(ctx); ctx.memory = createMemory(ctx); ctx.files = createFiles(ctx);
-  ctx.engine = createEngine(ctx); ctx.insights = createInsights(ctx);
+  ctx.skills = createSkills(ctx); ctx.engine = createEngine(ctx); ctx.github = createGithub(ctx); ctx.code = createCode(ctx); ctx.insights = createInsights(ctx);
   const ready = db.ready.then(() => ctx.auth.seedDefaultUser());
   ready.catch((e) => console.error('[db] startup failed:', e && e.message));
 
@@ -39,6 +41,8 @@ function createApp(cfg) {
     if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  // desktop builds on Linux: the server quits by itself a while after its last page closed
+  if (cfg.idleExitMs) { let last = Date.now(); app.use((q, s, n) => { last = Date.now(); n(); }); setInterval(() => { if (Date.now() - last > cfg.idleExitMs) process.exit(0); }, 30000).unref(); }
   app.use('/api', (req, res, next) => ready.then(() => next(), next)); // cold start: migrations + seed before any API work
   app.use('/api', limiter({ windowMs: 60000, max: 600 }));
   app.use('/api', express.json({ limit: '1mb' }));
@@ -48,6 +52,6 @@ function createApp(cfg) {
   app.use(errorHandler(cfg.isProd));
   let timer = null;
   const startBackground = () => { timer = setInterval(() => ctx.connections.refreshStale().catch(() => {}), 5 * 60000); timer.unref(); };
-  return { app, ctx, ready, startBackground, close: async () => { if (timer) clearInterval(timer); ctx.trainer.stop(); await db.close(); } };
+  return { app, ctx, ready, startBackground, close: async () => { if (timer) clearInterval(timer); ctx.trainer.stop(); ctx.code.closePlugins(); await db.close(); } };
 }
 module.exports = { createApp };

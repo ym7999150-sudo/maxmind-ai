@@ -37,7 +37,7 @@ test('crypto: AES-256-GCM is authenticated, AAD-bound, and keys are masked', () 
   const v = createVault(crypto.randomBytes(32)); const enc = v.encrypt('sk-very-secret-1234', 'conn1');
   assert.ok(!JSON.stringify(enc).includes('very-secret')); assert.equal(v.decrypt(enc, 'conn1'), 'sk-very-secret-1234');
   assert.throws(() => v.decrypt(enc, 'conn2')); const t = { ...enc, ciphertext: Buffer.from(enc.ciphertext, 'base64').map((b, i) => (i === 0 ? b ^ 1 : b)).toString('base64') }; assert.throws(() => v.decrypt(t, 'conn1'));
-  assert.notEqual(v.encrypt('x', 'a').ciphertext, v.encrypt('x', 'a').ciphertext, 'fresh IV per record');
+  assert.notEqual(v.encrypt('x', 'a').iv, v.encrypt('x', 'a').iv, 'fresh IV per record');
   assert.equal(maskKey('sk-ant-abcdefghijklmnop1234').endsWith('1234'), true); assert.ok(!maskKey('sk-ant-abcdefghijklmnop1234').includes('abcdefgh'));
   const h = hashPassword('Correct Horse 9'); assert.ok(verifyPassword('Correct Horse 9', h)); assert.ok(!verifyPassword('wrong', h)); assert.ok(!h.includes('Correct'));
 });

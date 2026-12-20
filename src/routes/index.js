@@ -5,10 +5,11 @@ const { MaxMindError } = require('@maxmind-ai/core');
 const { wrap, limiter, sse } = require('../http');
 const { getSettings, updateSettings } = require('../services/settings');
 const { audit } = require('../services/audit');
+const { previewRoute, mountCode } = require('./code');
 const VERSION = require('../../package.json').version;
 
 function buildRoutes(ctx) {
-  const { auth, connections, engine, chats, files, memory, insights, db, cfg, registry } = ctx;
+  const { auth, connections, engine, chats, files, memory, code, insights, db, cfg, registry } = ctx;
   const r = express.Router();
   const must = auth.requireAuth(); const pending = auth.requireAuth({ allowPendingPasswordChange: true });
   const big = express.json({ limit: Math.ceil(cfg.maxUploadBytes * 1.4 / 1048576) + 1 + 'mb' });
@@ -16,8 +17,8 @@ function buildRoutes(ctx) {
   const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 
   r.get('/health', wrap(async (req, res) => { let dbOk = true; try { await db.get('SELECT 1 x'); } catch { dbOk = false; } res.status(dbOk ? 200 : 503).json({ status: dbOk ? 'ok' : 'degraded', db: dbOk ? 'ok' : 'unreachable', mock: cfg.mock }); }));
-  r.get('/meta', (req, res) => res.json({ name: 'MAXMIND AI', version: VERSION, mockMode: cfg.mock, serverless: !!cfg.serverless, storage: { dialect: db.dialect, ephemeral: !!db.ephemeral },
-    maxUploadBytes: cfg.maxUploadBytes, features: { maxcoderLocal: !cfg.serverless } }));
+  r.get('/meta', wrap(async (req, res) => res.json({ name: 'MAXMIND AI', version: VERSION, firstRun: await auth.isFirstRun(), desktop: !!cfg.desktopToken, defaultPassword: (await auth.isFirstRun()) ? cfg.defaultPassword : undefined, mockMode: cfg.mock, serverless: !!cfg.serverless, storage: { dialect: db.dialect, ephemeral: !!db.ephemeral },
+    maxUploadBytes: cfg.maxUploadBytes, features: { maxcoderLocal: !cfg.serverless, localTools: code.local, computer: code.canControl } })));
   // Vercel Cron (Authorization: Bearer CRON_SECRET): background health refresh for serverless deployments
   r.get('/cron/refresh', wrap(async (req, res) => {
     if (!cfg.cronSecret) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Unknown API route.' } });
@@ -26,7 +27,14 @@ function buildRoutes(ctx) {
     res.json({ refreshed: await connections.refreshStale() });
   }));
 
+  r.get('/preview/:token/*', previewRoute(code));
+
   // ---- auth
+  r.get('/auth/desktop', wrap(async (req, res) => {
+    const a = (req.socket.remoteAddress || '').replace('::ffff:', ''); const out = (a === '127.0.0.1' || a === '::1') && await auth.desktopLogin(req.query.t, req.ip);
+    if (!out) return res.status(403).send('Open MAXMIND from its app icon.'); res.setHeader('Set-Cookie', out.cookie);
+    const f = typeof req.query.folder === 'string' && req.query.folder.length < 500 ? req.query.folder : ''; res.redirect(302, f ? '/#/code?folder=' + encodeURIComponent(f) : '/#/chat');
+  }));
   r.post('/auth/login', limiter({ windowMs: 60000, max: 20, message: 'Too many login attempts.' }), wrap(async (req, res) => {
     const out = await auth.login(str(req.body.username), str(req.body.password, 200), req.ip, req.headers['user-agent']);
     if (out.error === 'RATE_LIMITED') return res.status(429).json({ error: { code: 'RATE_LIMITED', message: `Too many failed attempts. Try again in ${out.retryAfterSec}s.` } });
@@ -148,6 +156,8 @@ function buildRoutes(ctx) {
     res.json(out);
   }));
   api.post('/voice/transcribe', big, wrap(async (req, res) => { const audio = Buffer.from(String(req.body.audioBase64 || ''), 'base64'); if (!audio.length || audio.length > 20 * 1048576) bad('Invalid audio'); res.json(await engine.transcribe(req.userId, { audio, mime: str(req.body.mime, 60) || 'audio/webm' })); }));
+
+  mountCode(api, ctx); // API Code, skills, plugins
 
   // ---- memory
   api.get('/memory', wrap(async (req, res) => res.json({ items: await memory.list(req.userId), enabled: (await getSettings(db, req.userId)).memory.enabled })));

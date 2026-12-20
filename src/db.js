@@ -58,7 +58,20 @@ ALTER TABLE token_usage ADD COLUMN original_tokens INTEGER;
 ALTER TABLE token_usage ADD COLUMN saved_tokens INTEGER;
 ALTER TABLE token_usage ADD COLUMN output_budget INTEGER;
 `;
-const MIGRATIONS = [{ version: 1, name: 'initial', sql: V1 }, { version: 2, name: 'serverless_state_and_token_engine_v3', sql: V2 }];
+const V4 = `
+CREATE TABLE user_secrets(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, label TEXT, ct TEXT NOT NULL, iv TEXT NOT NULL, tag TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, name));
+`;
+const V3 = `
+CREATE TABLE code_projects(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, kind TEXT NOT NULL, root TEXT, notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX idx_code_user ON code_projects(user_id, updated_at);
+CREATE TABLE code_files(project_id TEXT NOT NULL REFERENCES code_projects(id) ON DELETE CASCADE, path TEXT NOT NULL, content TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(project_id, path));
+CREATE TABLE code_messages(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES code_projects(id) ON DELETE CASCADE, seq INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX idx_code_msgs ON code_messages(project_id, seq);
+CREATE TABLE skills(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'user', chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE, updated_at INTEGER NOT NULL);
+CREATE INDEX idx_skills_user ON skills(user_id);
+CREATE TABLE plugins(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, command TEXT NOT NULL, env_ct TEXT, env_iv TEXT, env_tag TEXT, enabled INTEGER NOT NULL DEFAULT 1);
+`;
+const MIGRATIONS = [{ version: 1, name: 'initial', sql: V1 }, { version: 2, name: 'serverless_state_and_token_engine_v3', sql: V2 }, { version: 3, name: 'code_skills_plugins', sql: V3 }, { version: 4, name: 'user_secrets', sql: V4 }];
 
 /** SQLite DDL -> Postgres DDL (ms timestamps need BIGINT; blobs are BYTEA). */
 const pgDDL = (sql) => sql.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'BIGSERIAL PRIMARY KEY').replace(/\bINTEGER\b/g, 'BIGINT').replace(/\bREAL\b/g, 'DOUBLE PRECISION').replace(/\bBLOB\b/g, 'BYTEA');

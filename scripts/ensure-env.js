@@ -1,7 +1,7 @@
 'use strict';
 /** Creates .env with fresh random secrets on first run. Never overwrites an existing .env. Skipped on serverless hosts (use their env vars). */
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
-const file = path.join(__dirname, '..', '.env');
+const file = path.join(process.env.MAXMIND_HOME || path.join(__dirname, '..'), '.env'); fs.mkdirSync(path.dirname(file), { recursive: true });
 if (process.env.VERCEL) { /* Vercel: secrets come from Project → Settings → Environment Variables */ }
 else if (fs.existsSync(file)) console.log('.env already exists — left untouched.');
 else {

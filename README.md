@@ -1,6 +1,24 @@
-# MAXMIND AI — v2
+# MAXMIND AI — v4
 **EN:** A unified AI workspace. You bring your own API keys; MAXMIND validates them against the real provider, discovers the models that key can actually use, health-checks them, and lets **you** decide which models it may use. A router (with your model profiles) picks one model or an AI team and returns one final answer.
 **AR:** مساحة عمل موحّدة للذكاء الاصطناعي. تضيف مفاتيح API الخاصة بك، فيتحقق MAXMIND منها لدى المزوّد الحقيقي، ويكتشف النماذج المتاحة فعليًا لهذا المفتاح، ويفحص صحتها، ثم **تقرر أنت** أي النماذج يستخدمها. يختار الموجّه (بحسب ملفات النماذج التي تضبطها) نموذجًا واحدًا أو فريقًا ويعيد لك إجابة نهائية واحدة.
+
+## Get the apps / حمّل البرامج
+| | Download | Notes |
+|---|---|---|
+| Windows 10/11 | [MAXMIND-windows-x64.exe](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-windows-x64.exe) · [terminal](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-terminal-windows-x64.exe) | One file, no install, opens without a password. Not code-signed yet: SmartScreen → *More info* → *Run anyway*. Drop a folder on the icon to work in it. |
+| macOS 11+ | [Apple Silicon](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-macos-arm64.dmg) · [Intel](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-macos-x64.dmg) | Not notarized yet: first time, right-click → *Open*. |
+| Linux x64 | [.deb](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-linux-x64.deb) · [.tar.gz](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-linux-x64.tar.gz) | Light (fine on 2 GB RAM). Commands: `maxmind-desktop`, `maxmind`. |
+
+The apps are built by `.github/workflows/release.yml` when a `v*` tag is pushed. Local Windows build: `npm run build:exe` (uses the C# compiler that ships with Windows and Microsoft's WebView2 package).
+
+## What's new in v4 / الجديد
+- **API Code**: a coding agent on your own API models (like Claude Code). Private workspace or any folder on your computer, file tree, live preview, ZIP download, approvals (*ask / auto-edit / full auto*), commands, MCP **plugins**, **computer control** (screen, mouse, keyboard; Windows), and **GitHub** (link a token; the agent can create repos and push).
+- **Terminal**: `maxmind [folder]` (or `npm run code`) — same models, skills and memory, slash commands (`/` opens the list).
+- **Output limit up to 1,000,000 tokens** (slider in the composer). If a model's own limit is smaller, the answer is continued automatically.
+- **Skills** every model can use (write them or import `SKILL.md`), plus a skill each chat learns by itself so it remembers when you come back.
+- **Memory**: "احفظ ان اسمي …" / "remember that …" saves to the Memory page.
+- **Voice**: dictation in Arabic or English, and hands-free voice chat (answers read aloud).
+- **Desktop window** with its own animated title bar (liquid controls). The desktop app signs in by itself; on the web the login page offers the first-run password with a copy button.
 
 ## Quick start / التشغيل السريع
 ```bash

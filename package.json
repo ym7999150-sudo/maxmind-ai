@@ -1,16 +1,19 @@
 {
   "name": "maxmind-ai",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "description": "MAXMIND AI — unified AI workspace: bring your own API keys, user-controlled routing and AI teams, and the strongest local token saver. Runs locally or on Vercel.",
   "main": "server.js",
   "bin": {
-    "maxmind-ai": "bin/maxmind.js"
+    "maxmind-ai": "bin/maxmind.js",
+    "maxmind": "bin/terminal.js"
   },
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
+    "code": "node bin/terminal.js",
+    "build:exe": "node desktop/build.js",
     "setup": "node scripts/ensure-env.js",
     "start": "node scripts/ensure-env.js && node server.js",
     "dev": "node scripts/dev.js",

@@ -10,14 +10,17 @@ import { renderMemory } from './views/memory.js';
 import { renderSettings } from './views/settings.js';
 import { renderTrain, stopTrain } from './views/train.js';
 import { renderSavings } from './views/savings.js';
+import { initDesktopFrame } from './desktop.js';
+import { renderDownload, downloadCards } from './views/download.js';
+import { renderCode, renderSkills, codeBusy, stopCode } from './views/code.js';
 import { icon, wordmark, brandMark } from './icons.js';
 
 const root = $('#root');
 const GROUPS = [
-  ['workspace', [['chat', 'chat'], ['memory', 'brain']]],
+  ['workspace', [['chat', 'chat'], ['code', 'terminal', true], ['memory', 'brain'], ['skills', 'wand', true]]],
   ['ai', [['providers', 'plug'], ['models', 'blocks'], ['team', 'team'], ['train', 'cpu']]],
   ['insights', [['savings', 'leaf', true], ['monitor', 'activity'], ['map', 'network']]],
-  ['system', [['settings', 'gear']]]
+  ['system', [['settings', 'gear'], ['download', 'download']]]
 ];
 const VIEWS = GROUPS.flatMap(([, items]) => items.map(([id]) => id));
 const ICON_OF = Object.fromEntries(GROUPS.flatMap(([, items]) => items.map(([id, ico]) => [id, ico])));
@@ -32,8 +35,8 @@ const route = () => { const v = location.hash.replace('#/', '').split('?')[0]; r
 const mobile = () => matchMedia('(max-width: 899px)').matches;
 
 async function boot() {
-  initLang(); initTooltips(); let me;
-  GET('/meta').then((m) => { state.meta = m; paintMeta(); }).catch(() => {});
+  initLang(); initTooltips(); initDesktopFrame(); let me;
+  GET('/meta').then((m) => { state.meta = m; paintMeta(); if (m.desktop && !boot.hb) boot.hb = setInterval(() => fetch('/api/health').catch(() => {}), 60000); }).catch(() => {});
   try { me = await GET('/auth/me'); } catch { return loginScreen(); }
   state.user = me.user; state.csrf = me.csrf; state.settings = me.settings; state.mockMode = me.mockMode;
   await setLang(state.settings.language, { persist: true }); applyTheme(state.settings);
@@ -64,12 +67,16 @@ function pwInput(attrs) {
 function loginScreen() {
   state.user = null; document.documentElement.dataset.theme = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   const u = h('input', { type: 'text', value: 'admin', autocomplete: 'username', 'aria-label': t('auth.username') }); const p = pwInput({ autocomplete: 'current-password', 'aria-label': t('auth.password') });
-  const err = h('div', { class: 'auth-err', role: 'alert' }); const btn = h('button', { class: 'btn primary lg block', type: 'submit' }, t('auth.signIn'));
+  const err = h('div', { class: 'auth-err', role: 'alert' }); const btn = h('button', { class: 'btn primary lg block', type: 'submit' }, t('auth.signIn')); const note = h('div', { class: 'callout auth-note first-run', hidden: true });
   const go = async (e) => { e.preventDefault(); err.textContent = ''; btn.classList.add('loading'); try { const r = await POST('/auth/login', { username: u.value, password: p.inp.value }); state.csrf = r.csrf; await boot(); } catch (er) { err.textContent = errMsg(er); } finally { btn.classList.remove('loading'); } };
   clear(root).append(authLayout(h('form', { onsubmit: go }, h('h2', null, t('auth.welcome')), h('p', { class: 'a-sub' }, t('auth.welcomeSub')),
     field(t('auth.username'), h('div', { class: 'input-icon' }, icon('user', { size: 16 }), u)), field(t('auth.password'), p.el), err, btn,
-    h('div', { class: 'callout auth-note' }, icon('info', { size: 17 }), h('div', { class: 'c-body' }, h('p', null, t('auth.firstTime')))))));
+    note, h('button', { class: 'btn ghost block dl-link', type: 'button', onclick: () => modal({ title: t('dl.title'), sub: t('dl.sub'), ico: 'download', wide: true, body: downloadCards() }) }, icon('download', { size: 16 }), t('dl.get')))));
   p.inp.focus();
+  (state.meta ? Promise.resolve(state.meta) : GET('/meta')).then((m) => { state.meta = m; if (!m.firstRun || !m.defaultPassword || !note.isConnected) return; const pw = m.defaultPassword;
+    const cp = h('button', { class: 'btn sm copy-pw', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(pw); } catch { /* fill still works */ } cp.classList.add('done'); cp.replaceChildren(icon('check', { size: 15 }), t('common.copied')); setTimeout(() => { cp.classList.remove('done'); cp.replaceChildren(icon('copy', { size: 15 }), t('common.copy')); }, 1800); } }, icon('copy', { size: 15 }), t('common.copy'));
+    note.replaceChildren(icon('sparkles', { size: 17 }), h('div', { class: 'c-body' }, h('p', null, t('auth.firstTime2')), h('div', { class: 'cred' }, h('span', { class: 'muted xs' }, t('auth.username')), h('code', null, 'admin'), h('span', { class: 'muted xs' }, t('auth.pwLabel')), h('code', { dir: 'ltr' }, pw)),
+      h('div', { class: 'row' }, cp, h('button', { class: 'btn sm primary', type: 'button', onclick: () => { u.value = 'admin'; p.inp.value = pw; btn.focus(); btn.classList.add('pulse-once'); } }, icon('enter', { size: 15 }), t('auth.useIt'))))); note.hidden = false; }).catch(() => {});
 }
 function pwScreen() {
   const c = pwInput({ autocomplete: 'current-password' }), n = pwInput({ autocomplete: 'new-password' }), n2 = pwInput({ autocomplete: 'new-password' }); const err = h('div', { class: 'auth-err', role: 'alert' });
@@ -79,7 +86,7 @@ function pwScreen() {
   clear(root).append(authLayout(h('form', { onsubmit: go }, h('h2', null, t('auth.mustChange')), h('p', { class: 'a-sub' }, t('auth.mustChangeNote')),
     field(t('set.currentPw'), c.el), field(t('set.newPw'), n.el), rules, field(t('auth.confirmPw'), n2.el), err,
     h('div', { class: 'row', style: { marginTop: '16px' } }, h('button', { class: 'btn primary lg grow', type: 'submit' }, t('set.changePw')), h('button', { class: 'btn lg', type: 'button', onclick: signOut }, t('auth.signOut'))))));
-  c.inp.focus();
+  if (state.meta && state.meta.defaultPassword) { c.inp.value = state.meta.defaultPassword; n.inp.focus(); } else c.inp.focus();
 }
 
 /* ------------------------------------------------------------------ shell */
@@ -191,8 +198,8 @@ async function show(view, preset) {
   if (!VIEWS.includes(view)) view = 'chat'; const from = state.view; state.view = view; if ((view === 'train') !== (from === 'train')) modeTransition(view === 'train'); appEl.classList.toggle('mc-mode', view === 'train'); stopMonitor(); stopTrain(); closeMenu();
   document.querySelectorAll('.nav-item').forEach((b) => { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.title = (view === 'chat' ? '' : t('nav.' + view) + ' · ') + 'MAXMIND AI';
-  paintChatTitle(); clear(content); content.scrollTop = 0;
-  const r = { chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
+  paintChatTitle(); clear(content); content.style.padding = ''; content.scrollTop = 0;
+  const r = { download: () => renderDownload(content), code: () => renderCode(content), skills: () => renderSkills(content), chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
   await r(); if (view === 'chat') paintChatTitle();
 }
 
@@ -247,6 +254,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); startNewChat(); }
   else if (e.key === '/' && !typing && !mod && !document.querySelector('.overlay')) { e.preventDefault(); openPalette(); }
   else if (e.key === 'Escape' && e.shiftKey) { e.preventDefault(); if (state.view === 'chat') focusComposer(); }
+  else if (e.key === 'Escape' && codeBusy() && state.view === 'code' && !document.querySelector('.overlay,.menu')) stopCode();
   else if (e.key === 'Escape' && isBusy() && !document.querySelector('.overlay,.menu')) stopGeneration();
 });
 

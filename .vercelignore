@@ -6,3 +6,6 @@ trainer/out/
 trainer/__pycache__/
 *.tgz
 .env
+build/
+dist/
+desktop/
