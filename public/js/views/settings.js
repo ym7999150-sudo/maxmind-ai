@@ -1,8 +1,8 @@
-import { h, clear, state, GET, POST, PUT, toast, fmt, applyTheme, sw, guard, skeleton, pageHead, seg } from '../core.js';
+import { h, clear, state, GET, POST, PUT, toast, errMsg, fmt, applyTheme, sw, guard, skeleton, pageHead, seg } from '../core.js';
 import { t, setLang, LANGS } from '../i18n.js';
 import { icon } from '../icons.js';
 
-const SECTIONS = [['account', 'user'], ['security', 'shield'], ['appearance', 'palette'], ['language', 'languages'], ['chat', 'chat'], ['tokens', 'leaf'], ['models', 'blocks'], ['providers', 'plug'], ['memory', 'brain'], ['files', 'file'], ['voice', 'mic'], ['notifications', 'info'], ['advanced', 'sliders']];
+const SECTIONS = [['account', 'user'], ['security', 'shield'], ['appearance', 'palette'], ['language', 'languages'], ['chat', 'chat'], ['tokens', 'leaf'], ['models', 'blocks'], ['providers', 'plug'], ['memory', 'brain'], ['files', 'file'], ['voice', 'mic'], ['notifications', 'info'], ['developer', 'code'], ['advanced', 'sliders']];
 
 export async function renderSettings(root, { rerender }) {
   const s = state.settings;
@@ -39,6 +39,9 @@ export async function renderSettings(root, { rerender }) {
     card('files', 'file', row(t('set.maxDoc'), t('set.filesNote'), num('files.maxDocTokens', 200, 20000, 100))),
     card('voice', 'mic', row(t('set.voiceLang'), t('set.voiceNote'), h('select', { onchange: (e) => { s.voice.lang = e.target.value; save({ voice: { lang: e.target.value } }); } }, ['auto', 'ar-EG', 'ar-SA', 'en-US', 'en-GB'].map((x) => h('option', { value: x, selected: s.voice.lang === x }, x === 'auto' ? t('set.auto') : x))))),
     card('notifications', 'info', row(t('set.toasts'), null, toggle('notifications.toasts', t('set.toasts')))),
+    card('developer', 'code', ...(s.dev.unlocked ? [h('p', { class: 'dev-on' }, icon('checkCircle', { size: 16 }), t('dev.on')), h('div', { class: 'row' }, h('a', { class: 'btn sm primary', href: '#/train' }, 'MaxCoder'), h('button', { class: 'btn sm', onclick: guard(async () => { state.settings = await POST('/dev/lock', {}); location.reload(); }) }, t('dev.lock')))]
+      : (() => { const code = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 12, dir: 'ltr', class: 'dev-code', 'aria-label': t('dev.code'), placeholder: '••••' }); const box = h('div', { class: 'row dev-row' }, code, h('button', { class: 'btn primary', onclick: async () => { try { state.settings = await POST('/dev/unlock', { code: code.value }); toast('MaxCoder ✓', 'ok'); location.hash = '#/train'; location.reload(); } catch (e) { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); code.value = ''; toast(e.code === 'BAD_CODE' || /Wrong code/.test(e.message) ? t('dev.bad') : errMsg(e), 'err'); } } }, icon('lock', { size: 15 }), t('dev.unlock')));
+        code.addEventListener('keydown', (e) => { if (e.key === 'Enter') box.querySelector('.btn').click(); }); return [row(t('dev.code'), t('dev.note'), box)]; })())),
     card('advanced', 'sliders', h('p', { class: 'muted sm' }, t('set.advancedNote')), h('p', null, state.mockMode ? h('span', { class: 'badge bad' }, 'DEVELOPMENT / MOCK MODE') : h('span', { class: 'badge ok' }, h('span', { class: 'dot' }), t('set.prodMode')))));
   clear(root).append(h('div', { class: 'page' }, pageHead(t('set.title'), null, null, 'gear'), h('div', { class: 'settings-layout' }, nav, body)));
   // highlight the section in view

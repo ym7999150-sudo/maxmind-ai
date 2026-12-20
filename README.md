@@ -7,9 +7,15 @@
 |---|---|---|
 | Windows 10/11 | [MAXMIND-windows-x64.exe](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-windows-x64.exe) · [terminal](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-terminal-windows-x64.exe) | One file, no install, opens without a password. Not code-signed yet: SmartScreen → *More info* → *Run anyway*. Drop a folder on the icon to work in it. |
 | macOS 11+ | [Apple Silicon](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-macos-arm64.dmg) · [Intel](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/MAXMIND-macos-x64.dmg) | Not notarized yet: first time, right-click → *Open*. |
+| Kali Linux | [.deb](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-linux-x64.deb) | `sudo apt install ./maxmind-linux-x64.deb` |
 | Linux x64 | [.deb](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-linux-x64.deb) · [.tar.gz](https://github.com/ym7999150-sudo/maxmind-ai/releases/latest/download/maxmind-linux-x64.tar.gz) | Light (fine on 2 GB RAM). Commands: `maxmind-desktop`, `maxmind`. |
 
 The apps are built by `.github/workflows/release.yml` when a `v*` tag is pushed. Local Windows build: `npm run build:exe` (uses the C# compiler that ships with Windows and Microsoft's WebView2 package).
+
+## What's new in v4.1
+- **Local AI**: Qwen2.5-Coder (0.5B / 1.5B / 3B / 7B) runs offline on your computer via llama.cpp. The page recommends a size for your RAM. Light on weak devices: 4-bit weights, memory-mapped loading, *Auto* picks a small size for simple messages and the large one for real coding, speculative decoding with the 0.5B draft, 8-bit KV cache, unload when idle. (Qwen2.5-Coder is a dense model: every answer still runs the whole chosen size; the savings come from picking the size and from these runtime tricks.)
+- **MaxCoder is developer-only**: hidden until the developer code is entered in Settings → Developer (default `1374`, change it with `MAXMIND_DEV_CODE`).
+- Kali Linux download, Apple-style look (glass, spring animations, iOS switches).
 
 ## What's new in v4 / الجديد
 - **API Code**: a coding agent on your own API models (like Claude Code). Private workspace or any folder on your computer, file tree, live preview, ZIP download, approvals (*ask / auto-edit / full auto*), commands, MCP **plugins**, **computer control** (screen, mouse, keyboard; Windows), and **GitHub** (link a token; the agent can create repos and push).

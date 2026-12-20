@@ -13,7 +13,8 @@ const DEFAULTS = {
   files: { maxDocTokens: 1500 },
   voice: { lang: 'auto' },
   notifications: { toasts: true },
-  advanced: { healthTtlMinutes: 30 }
+  advanced: { healthTtlMinutes: 30 },
+  dev: { unlocked: false } // MaxCoder + training: only after the developer code (POST /api/dev/unlock), never through PUT /settings
 };
 const RULES = { // key path -> validator/clamp
   language: (v) => ['en', 'ar'].includes(v) ? v : undefined, theme: (v) => ['dark', 'light', 'system'].includes(v) ? v : undefined,
@@ -57,4 +58,5 @@ async function updateSettings(db, userId, patch) {
   await db.run('INSERT INTO user_settings(user_id,json) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET json=excluded.json', userId, JSON.stringify(cur));
   return { settings: cur, applied };
 }
-module.exports = { getSettings, updateSettings, DEFAULTS };
+async function setDevUnlocked(db, userId, on) { const cur = await getSettings(db, userId); cur.dev = { unlocked: !!on }; await db.run('INSERT INTO user_settings(user_id,json) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET json=excluded.json', userId, JSON.stringify(cur)); return cur; }
+module.exports = { getSettings, updateSettings, setDevUnlocked, DEFAULTS };

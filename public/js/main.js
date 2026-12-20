@@ -12,13 +12,14 @@ import { renderTrain, stopTrain } from './views/train.js';
 import { renderSavings } from './views/savings.js';
 import { initDesktopFrame } from './desktop.js';
 import { renderDownload, downloadCards } from './views/download.js';
+import { renderLocal, stopLocal } from './views/local.js';
 import { renderCode, renderSkills, codeBusy, stopCode } from './views/code.js';
 import { icon, wordmark, brandMark } from './icons.js';
 
 const root = $('#root');
 const GROUPS = [
   ['workspace', [['chat', 'chat'], ['code', 'terminal', true], ['memory', 'brain'], ['skills', 'wand', true]]],
-  ['ai', [['providers', 'plug'], ['models', 'blocks'], ['team', 'team'], ['train', 'cpu']]],
+  ['ai', [['providers', 'plug'], ['models', 'blocks'], ['local', 'cpu', true], ['team', 'team'], ['train', 'terminal']]],
   ['insights', [['savings', 'leaf', true], ['monitor', 'activity'], ['map', 'network']]],
   ['system', [['settings', 'gear'], ['download', 'download']]]
 ];
@@ -111,7 +112,7 @@ function shell() {
     h('div', { class: 'side-search' }, h('div', { class: 'input-icon' }, icon('search', { size: 15 }), h('input', { type: 'search', placeholder: t('chat.search'), 'aria-label': t('chat.search'), value: chatQuery, oninput: (e) => { chatQuery = e.target.value; clearTimeout(shell.t); shell.t = setTimeout(loadChats, 220); } }))),
     h('div', { class: 'side-scroll' },
       GROUPS.map(([g, items]) => { const grp = h('div', { class: 'nav-group' + (ui.collapsed[g] ? ' collapsed' : '') }, h('button', { class: 'nav-label', 'aria-expanded': String(!ui.collapsed[g]), onclick: (e) => { ui.collapsed[g] = !ui.collapsed[g]; localStorage.setItem('mm_navc', JSON.stringify(ui.collapsed)); grp.classList.toggle('collapsed', !!ui.collapsed[g]); e.currentTarget.setAttribute('aria-expanded', String(!ui.collapsed[g])); } }, t('navg.' + g), icon('chevronDown', { size: 14 })),
-        h('div', { class: 'nav-items' }, items.map(([id, ico, isNew]) => navItem(id, ico, isNew)))); return grp; }),
+        h('div', { class: 'nav-items' }, items.filter(([id]) => id !== 'train' || state.settings.dev.unlocked).map(([id, ico, isNew]) => navItem(id, ico, isNew)))); return grp; }),
       h('div', { class: 'side-chats' }, h('div', { class: 'chats-head' }, h('span', { class: 'nav-label' }, t('shell.recent')), h('span', { class: 'spacer' }),
         menuButton(icon('more', { size: 16 }), () => [{ label: t('chat.showArchived'), icon: 'archive', checked: showArchived, onClick: () => { showArchived = !showArchived; loadChats(); } }], { label: t('common.more') })),
       chatsBox = h('div', { id: 'chatList', role: 'list' }))),
@@ -195,11 +196,11 @@ function modeTransition(enter) {
 
 /* ------------------------------------------------------------------ views */
 async function show(view, preset) {
-  if (!VIEWS.includes(view)) view = 'chat'; const from = state.view; state.view = view; if ((view === 'train') !== (from === 'train')) modeTransition(view === 'train'); appEl.classList.toggle('mc-mode', view === 'train'); stopMonitor(); stopTrain(); closeMenu();
+  if (!VIEWS.includes(view) || (view === 'train' && !state.settings.dev.unlocked)) view = 'chat'; const from = state.view; state.view = view; if ((view === 'train') !== (from === 'train')) modeTransition(view === 'train'); appEl.classList.toggle('mc-mode', view === 'train'); stopMonitor(); stopTrain(); stopLocal(); closeMenu();
   document.querySelectorAll('.nav-item').forEach((b) => { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.title = (view === 'chat' ? '' : t('nav.' + view) + ' · ') + 'MAXMIND AI';
   paintChatTitle(); clear(content); content.style.padding = ''; content.scrollTop = 0;
-  const r = { download: () => renderDownload(content), code: () => renderCode(content), skills: () => renderSkills(content), chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
+  const r = { local: () => renderLocal(content), download: () => renderDownload(content), code: () => renderCode(content), skills: () => renderSkills(content), chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
   await r(); if (view === 'chat') paintChatTitle();
 }
 

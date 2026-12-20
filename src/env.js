@@ -34,7 +34,7 @@ function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
   const num = (k, d) => { const v = e[k] === undefined || e[k] === '' ? d : Number(e[k]); if (!Number.isFinite(v)) errors.push(`${k} must be a number`); return v; };
   const uploadMb = serverless ? Math.min(num('MAX_UPLOAD_MB', 3), 3) : num('MAX_UPLOAD_MB', 10); // Vercel caps request bodies at 4.5 MB (base64 adds 33%)
   const cfg = {
-    root, home, localTools: !serverless && e.LOCAL_TOOLS !== '0', isProd, mock, serverless, port: num('PORT', 3000), host: e.HOST || undefined, desktopToken: e.MAXMIND_DESKTOP_TOKEN && e.MAXMIND_DESKTOP_TOKEN.length >= 32 ? e.MAXMIND_DESKTOP_TOKEN : null, idleExitMs: num('MAXMIND_IDLE_EXIT_MINUTES', 0) * 60000, encKey, authSecret: e.AUTH_SECRET,
+    root, home, localTools: !serverless && e.LOCAL_TOOLS !== '0', isProd, mock, serverless, port: num('PORT', 3000), devCode: String(e.MAXMIND_DEV_CODE || '1374'), host: e.HOST || undefined, desktopToken: e.MAXMIND_DESKTOP_TOKEN && e.MAXMIND_DESKTOP_TOKEN.length >= 32 ? e.MAXMIND_DESKTOP_TOKEN : null, idleExitMs: num('MAXMIND_IDLE_EXIT_MINUTES', 0) * 60000, encKey, authSecret: e.AUTH_SECRET,
     dbPath: dbUrl, db: { url: dbUrl, dialect: isPg ? 'postgres' : 'sqlite', ephemeral },
     allowInsecureLocal: e.ALLOW_INSECURE_LOCAL === '1', cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === '1' : (isProd || serverless),
     cronSecret: e.CRON_SECRET || null,

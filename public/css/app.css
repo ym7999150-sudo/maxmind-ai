@@ -1063,3 +1063,49 @@ html.mm-drip body>*:not(.tb){transform-origin:50% 100%;animation:mmDrip .33s cub
 @keyframes eq{50%{height:14px}}
 .mic-c{align-self:flex-end}.mic-c.recording,#micBtn.recording{color:#fb7185;animation:micPulse 1.2s infinite}@keyframes micPulse{50%{box-shadow:0 0 0 6px color-mix(in srgb,#fb7185 25%,transparent)}}
 .gh-btn .os-logo{color:inherit}
+
+/* ---------------------------------------------------------------- 16 APPLE-STYLE LAYER (glass, springs, softer geometry) */
+:root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI Variable","Segoe UI",Roboto,"Noto Sans Arabic","Noto Naskh Arabic",Tahoma,sans-serif;
+  --r-md:12px;--r-lg:16px;--r-xl:22px;--r-2xl:28px;--spring:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.32,.72,0,1);--dur-2:260ms;--dur-3:380ms}
+body{-webkit-font-smoothing:antialiased;letter-spacing:-.005em}
+h1,h2,.page-title{letter-spacing:-.02em}
+.side{background:color-mix(in srgb,var(--s1) 72%,transparent)!important;backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%)}
+.topbar{background:color-mix(in srgb,var(--bg,var(--s1)) 70%,transparent)!important;backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%)}
+.card,.dl-card,.lm-card,.hw-tile{box-shadow:0 1px 1px rgba(0,0,0,.04),0 8px 24px -12px rgba(0,0,0,.25),var(--inset,0 0 0 0 transparent)}
+.btn{transition:transform .35s var(--spring),background-color .2s,border-color .2s,box-shadow .25s}
+.btn:active:not(:disabled){transform:scale(.96)}
+.nav-item{transition:background-color .25s var(--spring),transform .35s var(--spring)}.nav-item:active{transform:scale(.97)}
+.nav-item[aria-current=page]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 25%,transparent)}
+.switch{width:44px;height:26px}.switch i::after{width:22px;height:22px;top:1px;inset-inline-start:1px;box-shadow:0 3px 8px rgba(0,0,0,.25),0 1px 1px rgba(0,0,0,.16);transition:inset-inline-start .35s var(--spring),width .2s}
+.switch input:checked+i{background:#34c759}.switch input:checked+i::after{inset-inline-start:19px}.switch input:active+i::after{width:27px}
+.overlay{backdrop-filter:blur(10px) saturate(140%);-webkit-backdrop-filter:blur(10px) saturate(140%)}
+.modal{animation:sheetIn .5s var(--spring)}
+@keyframes sheetIn{from{opacity:0;transform:translateY(24px) scale(.96)}}
+.content>*{animation:pageIn .5s var(--spring)}
+@keyframes pageIn{from{opacity:0;transform:translateY(10px) scale(.99);filter:blur(4px)}}
+.menu{backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);background:color-mix(in srgb,var(--s2) 82%,transparent)!important;animation:menuIn .32s var(--spring);transform-origin:top}
+@keyframes menuIn{from{opacity:0;transform:scale(.94) translateY(-4px)}}
+.toast{animation:toastIn .5s var(--spring)!important}@keyframes toastIn{from{opacity:0;transform:translateY(16px) scale(.92)}}
+.msg{animation:msgIn .45s var(--spring) both}@keyframes msgIn{from{opacity:0;transform:translateY(8px)}}
+.composer{transition:box-shadow .35s var(--spring),transform .35s var(--spring)}.composer:focus-within{transform:translateY(-1px)}
+.send-btn{transition:transform .35s var(--spring),background .2s}.send-btn:hover{transform:scale(1.08)}.send-btn:active{transform:scale(.92)}
+.card:hover{transition:transform .4s var(--spring),box-shadow .4s}
+@media (prefers-reduced-motion:reduce){.content>*,.modal,.menu,.toast,.msg{animation:none!important}}
+
+/* ---------------------------------------------------------------- 17 LOCAL AI + DEVELOPER */
+.hw{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:8px 0 18px}
+.hw-tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:var(--r-lg);background:var(--s2);border:1px solid var(--border);animation:popIn .55s var(--d,0ms) both var(--spring)}.hw-tile>.ico{color:var(--accent-text)}.hw-tile b{font-size:18px}
+.lm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.lm-card{position:relative;display:flex;flex-direction:column;gap:10px;padding:20px;border-radius:var(--r-xl);background:var(--s2);border:1px solid var(--border);animation:popIn .6s var(--d,0ms) both var(--spring);transition:transform .45s var(--spring),border-color .3s}
+.lm-card:hover{transform:translateY(-4px) scale(1.01)}.lm-card.rec{border-color:var(--accent-line);background:linear-gradient(165deg,color-mix(in srgb,var(--accent) 14%,var(--s2)),var(--s2) 55%)}.lm-card.on{border-color:color-mix(in srgb,#34c759 45%,transparent)}
+.lm-size{font-size:34px;font-weight:800;letter-spacing:-.03em;background:linear-gradient(120deg,var(--accent-text),#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lm-rec{position:absolute;top:14px;inset-inline-end:14px;font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;background:var(--accent);color:#fff}
+.lm-bar{height:6px;border-radius:99px;background:var(--s4);overflow:hidden}.lm-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#34c759,#ffcc00,#ff3b30);background-size:300px 100%}
+.lm-prog{display:flex;align-items:center;gap:10px}
+.ring{position:relative;width:52px;height:52px}.ring svg{width:100%;height:100%;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:5}.ring .rb{stroke:var(--s4)}.ring .rf{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .6s var(--spring)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:12px}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.how-step{display:flex;gap:12px;padding:14px;border-radius:var(--r-lg);background:var(--s2);border:1px solid var(--border);animation:popIn .6s var(--d,0ms) both var(--spring)}
+.how-step p{margin:4px 0 0}.how-ico{flex:none;width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent-text)}
+.dot-live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#34c759;margin-inline-end:8px;animation:live 1.6s infinite}@keyframes live{50%{box-shadow:0 0 0 6px color-mix(in srgb,#34c759 20%,transparent)}}
+.dev-code{width:120px;text-align:center;font:700 20px var(--font-mono);letter-spacing:.4em}.dev-on{display:flex;gap:8px;align-items:center;color:#34c759}
+.shake{animation:shake .45s}@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}

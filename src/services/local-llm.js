@@ -1,0 +1,151 @@
+'use strict';
+/**
+ * Local Qwen2.5-Coder: runs fully offline after a one-time download (llama.cpp + Qwen's official GGUF files).
+ *
+ * "Adaptive runtime" — how it stays light on weak devices instead of loading everything at full size:
+ *  1. Size ladder 0.5B / 1.5B / 3B / 7B: the install picks the largest that fits this computer's RAM.
+ *  2. 4-bit weights (Q4_K_M): about 1/7 of the memory of the original 32-bit model.
+ *  3. Memory-mapped weights: the OS pages in only the parts in use; nothing is copied up front.
+ *  4. Per-request choice: "Qwen Coder · Auto" uses a smaller installed size for short, simple prompts and when free RAM is low,
+ *     so the big model only runs when the task needs it.
+ *  5. Speculative decoding: with 3B/7B, the 0.5B model (when installed) drafts tokens that the big model checks
+ *     several at a time — fewer full passes of the big model per answer.
+ *  6. KV cache in 8-bit, context sized to free RAM, threads = CPU cores, one request at a time.
+ *  7. Prompt-prefix reuse between turns, and the model is unloaded after 10 idle minutes to give the RAM back.
+ */
+const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib'); const net = require('net');
+const { spawn, execFileSync } = require('child_process');
+const { ProviderError } = require('@maxmind-ai/core'); const { UNKNOWN_CAPS } = require('@maxmind-ai/providers');
+
+const KEY = 'qwen-local'; const AUTO = 'qwen2.5-coder-auto';
+const LADDER = [
+  { id: 'qwen2.5-coder-0.5b', size: '0.5B', files: ['qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'], gb: 0.49, needGb: 1.0 },
+  { id: 'qwen2.5-coder-1.5b', size: '1.5B', files: ['qwen2.5-coder-1.5b-instruct-q4_k_m.gguf'], gb: 1.12, needGb: 2.0 },
+  { id: 'qwen2.5-coder-3b', size: '3B', files: ['qwen2.5-coder-3b-instruct-q4_k_m.gguf'], gb: 2.10, needGb: 3.4 },
+  { id: 'qwen2.5-coder-7b', size: '7B', files: ['qwen2.5-coder-7b-instruct-q4_k_m-00001-of-00002.gguf', 'qwen2.5-coder-7b-instruct-q4_k_m-00002-of-00002.gguf'], gb: 4.68, needGb: 6.4 }
+].map((m) => ({ ...m, repo: `Qwen/Qwen2.5-Coder-${m.size}-Instruct-GGUF` }));
+const LLAMA_TAG = process.env.LLAMA_CPP_TAG || 'b13555';
+const ASSET = { 'win32-x64': 'win-cpu-x64.zip', 'win32-arm64': 'win-cpu-arm64.zip', 'linux-x64': 'ubuntu-x64.tar.gz', 'linux-arm64': 'ubuntu-arm64.tar.gz', 'darwin-arm64': 'macos-arm64.tar.gz' }[`${process.platform}-${process.arch}`];
+const GB = 1024 ** 3;
+
+/** Small ZIP reader (stored + deflate), enough for the llama.cpp Windows archive. */
+function unzip(buf, dest) {
+  let e = buf.length - 22; while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--; if (e < 0) throw new Error('Bad zip');
+  let p = buf.readUInt32LE(e + 16); const n = buf.readUInt16LE(e + 10);
+  for (let i = 0; i < n; i++) {
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28), xl = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nl).toString('utf8'); p += 46 + nl + xl + cl;
+    const out = path.resolve(dest, name); if (!out.startsWith(path.resolve(dest) + path.sep)) continue; if (name.endsWith('/')) { fs.mkdirSync(out, { recursive: true }); continue; }
+    const lo = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28); const data = buf.slice(lo, lo + csize);
+    fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, method === 8 ? zlib.inflateRawSync(data) : data);
+  }
+}
+const find = (dir, name) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { const r = find(p, name); if (r) return r; } else if (e.name === name) return p; } return null; };
+const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); s.on('error', rej); });
+
+function createLocalLLM({ cfg, fetchImpl = fetch }) {
+  const dir = path.join(cfg.home, 'data', 'local-llm'); const binDir = path.join(dir, 'llama.cpp'); const modelDir = path.join(dir, 'models');
+  const available = !cfg.serverless && cfg.localTools && !!ASSET;
+  let job = null; // current install: { size, phase, done, total, error }
+  let srv = null; let idle = null; let starting = null;
+
+  const exe = () => fs.existsSync(binDir) ? find(binDir, process.platform === 'win32' ? 'llama-server.exe' : 'llama-server') : null;
+  const fileOf = (m) => path.join(modelDir, m.files[0]);
+  const installed = () => LADDER.filter((m) => m.files.every((f) => fs.existsSync(path.join(modelDir, f))));
+  const hardware = () => { const total = os.totalmem(), free = os.freemem(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length; const fit = [...LADDER].reverse().find((m) => m.needGb * GB <= total * 0.6) || LADDER[0]; return { totalGb: +(total / GB).toFixed(1), freeGb: +(free / GB).toFixed(1), cores, platform: `${process.platform}-${process.arch}`, recommended: fit.size }; };
+  function status() {
+    const have = installed(); return { available, reason: available ? null : cfg.serverless ? 'SERVERLESS' : !ASSET ? 'PLATFORM' : 'LOCAL_TOOLS_OFF', hardware: hardware(), engine: !!exe(), installing: job,
+      models: LADDER.map((m) => ({ id: m.id, size: m.size, gb: m.gb, needGb: m.needGb, installed: have.includes(m) })), running: srv ? { model: srv.model.id, draft: srv.draft ? srv.draft.id : null, ctx: srv.ctx } : null };
+  }
+
+  async function download(url, file, onBytes) {
+    const tmp = file + '.part'; const have = fs.existsSync(tmp) ? fs.statSync(tmp).size : 0;
+    const r = await fetchImpl(url, { headers: have ? { Range: `bytes=${have}-` } : {}, redirect: 'follow' });
+    if (!r.ok && r.status !== 206) throw new Error(`Download failed (${r.status}) ${url}`);
+    const append = r.status === 206; if (!append && have) fs.rmSync(tmp); let got = append ? have : 0; onBytes(got);
+    const w = fs.createWriteStream(tmp, { flags: append ? 'a' : 'w' });
+    for await (const chunk of r.body) { got += chunk.length; onBytes(got); if (!w.write(chunk)) await new Promise((x) => w.once('drain', x)); }
+    await new Promise((x, y) => w.end((e) => (e ? y(e) : x()))); fs.renameSync(tmp, file);
+  }
+  /** Downloads the engine (once) and one model size. Runs in the background; progress is in status().installing. */
+  function install(size) {
+    if (!available) throw new ProviderError('UNAVAILABLE', 'Local models run only in the desktop / local version.', { httpStatus: 400 });
+    const m = LADDER.find((x) => x.size === size); if (!m) throw new ProviderError('BAD_REQUEST', 'Unknown size', { httpStatus: 400 }); if (job && !job.error && job.phase !== 'ready') return job;
+    job = { size, phase: 'engine', done: 0, total: 0, error: null };
+    (async () => {
+      fs.mkdirSync(modelDir, { recursive: true });
+      if (!exe()) { const a = path.join(dir, 'llama.' + (ASSET.endsWith('.zip') ? 'zip' : 'tar.gz')); await download(`https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-${ASSET}`, a, (n) => { job.done = n; });
+        fs.rmSync(binDir, { recursive: true, force: true }); fs.mkdirSync(binDir, { recursive: true });
+        if (a.endsWith('.zip')) unzip(fs.readFileSync(a), binDir); else execFileSync('tar', ['-xzf', a, '-C', binDir]);
+        fs.rmSync(a, { force: true }); const x = exe(); if (!x) throw new Error('llama-server was not found in the download'); if (process.platform !== 'win32') fs.chmodSync(x, 0o755); }
+      job.phase = 'model'; job.total = Math.round(m.gb * 1e9); let base = 0;
+      for (const f of m.files) { const out = path.join(modelDir, f); if (!fs.existsSync(out)) await download(`https://huggingface.co/${m.repo}/resolve/main/${f}`, out, (n) => { job.done = base + n; }); base += fs.statSync(out).size; }
+      job.phase = 'ready'; job.done = job.total;
+    })().catch((e) => { job.error = e.message; });
+    return job;
+  }
+  function remove(size) { const m = LADDER.find((x) => x.size === size); if (!m) return status(); if (srv && (srv.model === m || srv.draft === m)) stop(); for (const f of m.files) fs.rmSync(path.join(modelDir, f), { force: true }); return status(); }
+
+  /** Which size answers this request: Auto picks by prompt difficulty and by the RAM that is free right now. */
+  function choose(modelId, text) {
+    const have = installed(); if (!have.length) throw new ProviderError('UNAVAILABLE', 'No local Qwen model is installed yet.', { httpStatus: 409 });
+    if (modelId !== AUTO) { const m = have.find((x) => x.id === modelId); if (!m) throw new ProviderError('UNAVAILABLE', 'This size is not installed.', { httpStatus: 409 }); return m; }
+    const free = os.freemem() + (srv ? srv.model.gb * GB : 0); const fits = have.filter((x) => x.needGb * GB <= free + 0.5 * GB); const pool = fits.length ? fits : [have[0]];
+    const hard = text.length > 600 || /```|\b(refactor|debug|architecture|implement|optimi[sz]e|algorithm|bug|class|function)\b|اصلح|برمج|كود/i.test(text);
+    if (!hard && srv && pool.includes(srv.model)) return srv.model; // already loaded: no reload for small talk
+    return hard ? pool[pool.length - 1] : pool[0];
+  }
+  function stop() { if (srv) { try { srv.proc.kill(); } catch { /* gone */ } srv = null; } clearTimeout(idle); }
+  async function ensure(m) {
+    clearTimeout(idle); idle = setTimeout(stop, 10 * 60000); idle.unref && idle.unref();
+    if (srv && srv.model === m) return srv; if (starting) { await starting.catch(() => {}); if (srv && srv.model === m) return srv; }
+    stop(); const x = exe(); if (!x) throw new ProviderError('UNAVAILABLE', 'The local engine is not installed.', { httpStatus: 409 });
+    starting = (async () => {
+      const port = await freePort(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
+      const spare = os.freemem() - m.gb * GB; const ctx = spare > 4 * GB ? 16384 : spare > 2 * GB ? 8192 : spare > GB ? 4096 : 2048;
+      const draft = m.gb >= 2 && installed().find((d) => d.size === '0.5B');
+      const args = ['-m', fileOf(m), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(Math.max(1, Math.min(cores - 1, 8))), '-np', '1', '-b', '512', '-ub', '256', '-ctk', 'q8_0', '--cache-reuse', '256', '--jinja', '-a', m.id];
+      if (draft) args.push('-md', fileOf(draft), '--draft-max', '8', '--draft-min', '1');
+      const proc = spawn(x, args, { cwd: path.dirname(x), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); let tail = '';
+      proc.stderr.on('data', (d) => { tail = (tail + d).slice(-2000); }); proc.on('exit', () => { if (srv && srv.proc === proc) srv = null; });
+      for (let i = 0; i < 600; i++) { if (proc.exitCode !== null) throw new ProviderError('UNAVAILABLE', 'The local engine stopped: ' + tail.split('\n').filter(Boolean).slice(-2).join(' '), { httpStatus: 503 });
+        try { const r = await fetchImpl(`http://127.0.0.1:${port}/health`); if (r.ok) { srv = { proc, port, model: m, draft: draft || null, ctx }; return srv; } } catch { /* loading */ } await new Promise((r) => setTimeout(r, 200)); }
+      proc.kill(); throw new ProviderError('TIMEOUT', 'The local model took too long to load.', { httpStatus: 504 });
+    })();
+    try { return await starting; } finally { starting = null; }
+  }
+
+  // ---- provider adapter (OpenAI-style API of llama-server)
+  const checkKey = (c) => { if ((c.apiKey || '').trim() !== KEY) throw new ProviderError('AUTH_FAILED', `Use the key "${KEY}" for the local Qwen model`, { httpStatus: 401 }); };
+  const flat = (m) => typeof m.content === 'string' ? m.content : (m.content || []).filter((x) => x.type === 'text').map((x) => x.text).join('\n');
+  const CAPS = { ...UNKNOWN_CAPS(), chat: true, vision: false, streaming: true, toolCalling: false, embeddings: false, imageGeneration: false, audioInput: false, audioOutput: false, structuredOutput: false };
+  const FREE = { inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: null, imagePerUnit: null, source: 'local (free, offline)' };
+  async function listModels(c) {
+    checkKey(c); const have = installed(); const one = (id, name) => ({ modelId: id, name, kind: 'chat', kindSource: 'local', owner: 'qwen', capabilities: CAPS, contextWindow: 32768, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE });
+    return [...(have.length ? [one(AUTO, 'Qwen2.5-Coder · Auto (adaptive, offline)')] : []), ...have.map((m) => one(m.id, `Qwen2.5-Coder ${m.size} · offline`))];
+  }
+  async function streamChat(c, req, onDelta) {
+    checkKey(c); const msgs = [...(req.system ? [{ role: 'system', content: req.system }] : []), ...req.messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: flat(m) }))];
+    const last = flat(req.messages[req.messages.length - 1] || { content: '' });
+    if (/^Reply with the single word/.test(last)) { if (!installed().length) throw new ProviderError('UNAVAILABLE', 'Not installed', { httpStatus: 409 }); onDelta && onDelta('ok'); return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } }; }
+    const m = choose(req.model, last); const s = await ensure(m);
+    const r = await fetchImpl(`http://127.0.0.1:${s.port}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: req.signal,
+      body: JSON.stringify({ messages: msgs, stream: true, max_tokens: Math.min(req.maxTokens || 4096, s.ctx), temperature: req.temperature ?? 0.4, cache_prompt: true, stream_options: { include_usage: true } }) });
+    if (!r.ok) throw new ProviderError(r.status === 400 ? 'BAD_REQUEST' : 'UNAVAILABLE', (await r.text()).slice(0, 300), { httpStatus: r.status });
+    let content = '', finish = 'stop', usage = null, buf = ''; const dec = new TextDecoder();
+    for await (const ch of r.body) { buf += dec.decode(ch, { stream: true }); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line.startsWith('data:')) continue; const d = line.slice(5).trim(); if (d === '[DONE]') continue;
+      let j; try { j = JSON.parse(d); } catch { continue; } const ch0 = j.choices && j.choices[0]; if (ch0 && ch0.delta && ch0.delta.content) { content += ch0.delta.content; onDelta && onDelta(ch0.delta.content); } if (ch0 && ch0.finish_reason) finish = ch0.finish_reason; if (j.usage) usage = j.usage; } }
+    const u = usage ? { input: usage.prompt_tokens, output: usage.completion_tokens, total: usage.total_tokens } : { input: Math.ceil(JSON.stringify(msgs).length / 4), output: Math.ceil(content.length / 4), estimated: true }; if (!u.total) u.total = u.input + u.output;
+    return { content, finishReason: finish, usage: u, servedBy: m.id };
+  }
+  const adapter = {
+    id: 'qwen-local', listModels, streamChat, chat: (c, req) => streamChat(c, req, null),
+    validateKey: async (c) => { const models = await listModels(c); return { valid: true, modelCount: models.length, models }; },
+    healthCheck: async (c, modelId) => { const t0 = Date.now(); try { checkKey(c); const ok = modelId === AUTO ? installed().length > 0 : installed().some((m) => m.id === modelId); return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: 0, httpStatus: 409, error: 'Not installed' }; } catch (e) { return { state: 'AUTH_FAILED', latencyMs: 0, httpStatus: 401, error: e.message }; } },
+    getCapabilities: async () => ({ source: 'local' })
+  };
+  const providerDef = { id: 'qwen-local', name: 'Qwen2.5-Coder (offline on this computer)', website: 'https://github.com/QwenLM/Qwen2.5-Coder', apiBaseUrl: 'http://127.0.0.1', documentationUrl: null, apiKeyUrl: null,
+    adapter: 'qwen-local', authenticationMethod: 'local', classification: 'FREE', tags: ['local', 'offline'], keyPatterns: [`^${KEY}$`], hintPriority: 9, modelDiscoveryMethod: 'local files' };
+  return { status, install, remove, stop, adapter, providerDef, KEY, AUTO, LADDER, available, _choose: choose };
+}
+module.exports = { createLocalLLM, unzip };

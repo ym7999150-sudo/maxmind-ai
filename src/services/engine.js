@@ -162,7 +162,7 @@ function createEngine(ctx) {
     // --- routing
     const mode = opts.modeOverride || settings.chat.mode;
     // MaxCoder lives in its own mode: normal chat only uses it when the user picked it explicitly (manual/team)
-    const cands = (await connections.loadCandidates(userId)).filter((c) => c.providerId !== 'maxcoder' || mode === 'manual' || mode === 'team');
+    const cands = (await connections.loadCandidates(userId)).filter((c) => c.providerId !== 'maxcoder' || (settings.dev.unlocked && (mode === 'manual' || mode === 'team')));
     const { scored, excluded, weights } = scoreCandidates(task, cands, { weights: settings.router.weights });
     const plan = buildPlan({ mode, task, scored, excluded, settings: settings.team, selection: { manualKey: settings.team.manualModelKey, team: settings.team.selectedTeam } });
     const routing = { task: pubTask(task), mode, teamMode: settings.team.teamMode, weights, candidates: scored.slice(0, 8).map((s) => ({ key: s.candidate.key, label: label(s.candidate), score: s.score, breakdown: s.breakdown })),

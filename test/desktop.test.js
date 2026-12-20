@@ -44,3 +44,24 @@ test('GitHub: link a token, push a project as one commit (repo created), token n
   assert.deepEqual(repos.tree.map((x) => x.path).sort(), ['index.html', 'js/a.js']); assert.deepEqual(repos.commit.parents, ['base1']); assert.equal(repos.ref, 'c0ffee1234');
   assert.equal((await c.del('/api/github')).json.connected, false); assert.equal((await c.post(`/api/code/projects/${p.id}/github`, { repo: 'site' })).status, 400);
 });
+
+test('developer mode: MaxCoder stays locked until the code is entered; settings cannot flip it', async (t) => {
+  const app = await startApp(); t.after(() => app.close()); const c = await readyClient(app.base);
+  assert.equal((await c.get('/api/trainer/status')).status, 403); assert.equal((await c.put('/api/settings', { dev: { unlocked: true } })).json.dev.unlocked, false);
+  assert.equal((await c.post('/api/dev/unlock', { code: '0000' })).status, 403);
+  const ok = await c.post('/api/dev/unlock', { code: '1374' }); assert.equal(ok.status, 200); assert.equal(ok.json.dev.unlocked, true);
+  assert.notEqual((await c.get('/api/trainer/status')).status, 403); assert.equal((await c.post('/api/dev/lock', {})).json.dev.unlocked, false);
+});
+
+test('local Qwen: status, ladder, and Auto picks a small size for small talk and the big one for real code', async (t) => {
+  const fs = require('fs'); const os = require('os'); const path = require('path'); const { createLocalLLM } = require('../src/services/local-llm');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-llm-')); t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const l = createLocalLLM({ cfg: { home, serverless: false, localTools: true } }); const s = l.status();
+  assert.deepEqual(s.models.map((m) => m.size), ['0.5B', '1.5B', '3B', '7B']); assert.ok(s.hardware.totalGb > 0); assert.equal(s.models.some((m) => m.installed), false);
+  assert.throws(() => l._choose(l.AUTO, 'hi'), /No local Qwen/);
+  const md = path.join(home, 'data', 'local-llm', 'models'); fs.mkdirSync(md, { recursive: true }); for (const f of ['qwen2.5-coder-0.5b-instruct-q4_k_m.gguf', 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf']) fs.writeFileSync(path.join(md, f), 'x');
+  assert.equal(l._choose(l.AUTO, 'hello, how are you?').size, '0.5B'); assert.equal(l._choose(l.AUTO, 'Please refactor this function:\n```js\nfunction a(){}\n```').size, os.freemem() > 2.5 * 1024 ** 3 ? '1.5B' : '0.5B');
+  const models = await l.adapter.listModels({ apiKey: 'qwen-local' }); assert.deepEqual(models.map((m) => m.modelId), ['qwen2.5-coder-auto', 'qwen2.5-coder-0.5b', 'qwen2.5-coder-1.5b']);
+  await assert.rejects(l.adapter.listModels({ apiKey: 'nope' }), /qwen-local/); const app = await startApp({ LOCAL_TOOLS: '0' }); t.after(() => app.close()); const c = await readyClient(app.base);
+  assert.equal((await c.get('/api/local')).json.available, false);
+});

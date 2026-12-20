@@ -76,6 +76,8 @@ function buildRoutes(ctx) {
 
   // ---- MaxCoder local model: training + playground (proxied to trainer/service.py on 127.0.0.1; local version only)
   const { trainer } = ctx;
+  // MaxCoder and its training are for developers: locked until the developer code is entered in Settings
+  api.use('/trainer', wrap(async (req, res, next) => { if ((await getSettings(db, req.userId)).dev.unlocked) return next(); res.status(403).json({ error: { code: 'DEV_LOCKED', message: 'MaxCoder is in developer mode. Enter the developer code in Settings.' } }); }));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const TRAIN_KEYS = ['n_layer', 'n_head', 'n_embd', 'block_size', 'dropout', 'batch_size', 'max_iters', 'learning_rate', 'min_lr', 'warmup_iters', 'eval_interval', 'eval_iters', 'weight_decay', 'threads', 'max_minutes'];
   api.get('/trainer/status', wrap(async (req, res) => {

@@ -13,7 +13,26 @@ function previewRoute(code) {
     res.setHeader('Content-Type', m + (/text|json|svg/.test(m) ? '; charset=utf-8' : '')); res.send(b);
   });
 }
-function mountCode(api, { code, skills, github }) {
+function mountCode(api, { code, skills, github, localLLM, connections, cfg, db }) {
+  const { getSettings, setDevUnlocked } = require('../services/settings'); const { audit } = require('../services/audit');
+  api.post('/dev/unlock', limiter({ windowMs: 10 * 60000, max: 8, message: 'Too many tries. Wait 10 minutes.' }), wrap(async (req, res) => {
+    const ok = typeof req.body.code === 'string' && req.body.code.length === cfg.devCode.length && require('crypto').timingSafeEqual(Buffer.from(req.body.code), Buffer.from(cfg.devCode));
+    await audit(db, req.userId, ok ? 'dev_unlocked' : 'dev_unlock_failed', null, req.ip); if (!ok) return res.status(403).json({ error: { code: 'BAD_CODE', message: 'Wrong code.' } });
+    res.json(await setDevUnlocked(db, req.userId, true));
+  }));
+  api.post('/dev/lock', wrap(async (req, res) => res.json(await setDevUnlocked(db, req.userId, false))));
+  // ---- local Qwen2.5-Coder (offline)
+  const loopback = (req, res, next) => { const a = (req.socket.remoteAddress || '').replace('::ffff:', ''); if (a !== '127.0.0.1' && a !== '::1') return res.status(403).json({ error: { code: 'LOCAL_ONLY', message: 'Local models are managed only on this computer.' } }); next(); };
+  api.get('/local', wrap(async (req, res) => res.json(localLLM.status())));
+  api.post('/local/install', loopback, wrap(async (req, res) => res.json(localLLM.install(str(req.body.size, 8)))));
+  api.delete('/local/:size', loopback, wrap(async (req, res) => res.json(localLLM.remove(req.params.size))));
+  /** After an install: (re)create the "Qwen2.5-Coder (offline)" connection with every installed size enabled. */
+  api.post('/local/connect', loopback, wrap(async (req, res) => {
+    for (const c of await connections.list(req.userId)) if (c.providerId === 'qwen-local') await connections.remove(req.userId, c.id, req.ip);
+    const pv = await connections.preview(req.userId, { apiKey: localLLM.KEY, providerId: 'qwen-local' }); if (!pv.ok) return res.status(409).json({ error: { code: 'NOT_INSTALLED', message: pv.error || 'Install a model first.' } });
+    await connections.previewHealth(req.userId, pv.pendingId); const saved = await connections.save(req.userId, { pendingId: pv.pendingId, name: 'Qwen2.5-Coder (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip: req.ip });
+    res.json({ ok: true, models: pv.models.length, saved: !!saved });
+  }));
   api.get('/github', wrap(async (req, res) => res.json(await github.status(req.userId))));
   api.post('/github', limiter({ windowMs: 60000, max: 10 }), wrap(async (req, res) => res.json(await github.connect(req.userId, str(req.body.token, 300)))));
   api.delete('/github', wrap(async (req, res) => res.json(await github.disconnect(req.userId))));

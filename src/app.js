@@ -13,7 +13,7 @@ const { createEngine } = require('./services/engine');
 const { createInsights } = require('./services/insights');
 const { createTrainer } = require('./services/trainer');
 const { createSkills } = require('./services/skills');
-const { createCode } = require('./services/code'); const { createGithub } = require('./services/github');
+const { createCode } = require('./services/code'); const { createLocalLLM } = require('./services/local-llm'); const { createGithub } = require('./services/github');
 const { buildRoutes } = require('./routes');
 const { errorHandler, limiter } = require('./http');
 
@@ -27,6 +27,7 @@ function createApp(cfg) {
   const ctx = { cfg, db, vault, registry };
   // MaxCoder: MAXMIND's own local model. Registered as a provider so it can be used like any other model.
   ctx.trainer = createTrainer(ctx); registerAdapter('maxcoder', ctx.trainer.adapter); registry.register(ctx.trainer.providerDef);
+  ctx.localLLM = createLocalLLM(ctx); registerAdapter('qwen-local', ctx.localLLM.adapter); registry.register(ctx.localLLM.providerDef);
   ctx.auth = createAuth(ctx);
   ctx.connections = createConnections(ctx); ctx.chats = createChats(ctx); ctx.memory = createMemory(ctx); ctx.files = createFiles(ctx);
   ctx.skills = createSkills(ctx); ctx.engine = createEngine(ctx); ctx.github = createGithub(ctx); ctx.code = createCode(ctx); ctx.insights = createInsights(ctx);
@@ -52,6 +53,6 @@ function createApp(cfg) {
   app.use(errorHandler(cfg.isProd));
   let timer = null;
   const startBackground = () => { timer = setInterval(() => ctx.connections.refreshStale().catch(() => {}), 5 * 60000); timer.unref(); };
-  return { app, ctx, ready, startBackground, close: async () => { if (timer) clearInterval(timer); ctx.trainer.stop(); ctx.code.closePlugins(); await db.close(); } };
+  return { app, ctx, ready, startBackground, close: async () => { if (timer) clearInterval(timer); ctx.trainer.stop(); ctx.localLLM.stop(); ctx.code.closePlugins(); await db.close(); } };
 }
 module.exports = { createApp };
