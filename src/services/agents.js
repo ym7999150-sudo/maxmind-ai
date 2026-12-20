@@ -24,9 +24,9 @@ function agentHealth(candidates) {
     return { id: a.id, name: a.name, state, detail, eligibleModels: ok.length, requires: Object.keys(a.requires) };
   });
 }
-function persistAgents(db, userId, list) {
+async function persistAgents(db, userId, list) {
   const now = Date.now();
-  for (const a of AGENTS) db.run('INSERT OR IGNORE INTO agents(id,name,requires) VALUES(?,?,?)', a.id, a.name, JSON.stringify(a.requires));
-  for (const h of list) db.run('INSERT INTO agent_health(user_id,agent_id,state,detail,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET state=excluded.state,detail=excluded.detail,checked_at=excluded.checked_at', userId, h.id, h.state, h.detail, now);
+  for (const a of AGENTS) await db.run('INSERT OR IGNORE INTO agents(id,name,requires) VALUES(?,?,?)', a.id, a.name, JSON.stringify(a.requires));
+  for (const h of list) await db.run('INSERT INTO agent_health(user_id,agent_id,state,detail,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET state=excluded.state,detail=excluded.detail,checked_at=excluded.checked_at', userId, h.id, h.state, h.detail, now);
 }
 module.exports = { AGENTS, agentHealth, persistAgents };

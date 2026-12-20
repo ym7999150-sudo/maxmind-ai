@@ -11,7 +11,9 @@ const { UNKNOWN_CAPS, kindFromId, timedHealth } = require('./common');
 const base = (c) => c.baseUrl.replace(/\/+$/, '');
 const hdr = (c) => ({ 'Content-Type': 'application/json', ...(c.apiKey ? { Authorization: `Bearer ${c.apiKey}` } : {}) });
 const opts = (c, o = {}) => ({ allowInsecureLocal: c.allowInsecureLocal, secrets: [c.apiKey], ...o });
-const paramMemo = new Map(); // learned per base+model: { maxTokensParam, temperature }
+const paramMemo = new Map(); // learned per base+model: { maxTokensParam, temperature, cacheKey }
+/** OpenAI's prompt cache routes by prefix; prompt_cache_key keeps one conversation on the same cache shard. Sent only to the official API. */
+const officialOpenAI = (c) => { try { return new URL(c.baseUrl).hostname === 'api.openai.com'; } catch { return false; } };
 
 function per1M(v) { const n = parseFloat(v); return Number.isFinite(n) && n >= 0 ? +(n * 1e6).toFixed(6) : null; }
 
@@ -70,11 +72,12 @@ function toMsgs(req) {
 
 async function post(c, req, extra, signal) {
   const key = `${base(c)}|${req.model}`;
-  const memo = paramMemo.get(key) || { maxTokensParam: 'max_tokens', temperature: true };
+  const memo = paramMemo.get(key) || { maxTokensParam: 'max_tokens', temperature: true, cacheKey: true };
   for (let attempt = 0; attempt < 3; attempt++) {
     const body = { model: req.model, messages: toMsgs(req), ...extra };
     if (req.maxTokens) body[memo.maxTokensParam] = req.maxTokens;
     if (req.temperature != null && memo.temperature) body.temperature = req.temperature;
+    if (memo.cacheKey && req.cache && req.cache.enabled !== false && req.cache.key && officialOpenAI(c)) body.prompt_cache_key = req.cache.key;
     try {
       const r = await request(`${base(c)}/chat/completions`, { method: 'POST', headers: hdr(c), body: JSON.stringify(body),
         signal, ...opts(c, { retries: req.retries ?? 2, timeoutMs: req.timeoutMs || 90000, stream: !!extra.stream }) });
@@ -83,13 +86,19 @@ async function post(c, req, extra, signal) {
       // Adapt to what the API actually says instead of assuming (e.g. reasoning models).
       if (e.kind === 'INVALID_REQUEST' && memo.maxTokensParam === 'max_tokens' && /max_completion_tokens/.test(e.message)) { memo.maxTokensParam = 'max_completion_tokens'; continue; }
       if (e.kind === 'INVALID_REQUEST' && memo.temperature && /temperature/i.test(e.message)) { memo.temperature = false; continue; }
+      if (e.kind === 'INVALID_REQUEST' && memo.cacheKey && /prompt_cache_key/i.test(e.message)) { memo.cacheKey = false; continue; }
       throw e;
     }
   }
   throw new ProviderError('INVALID_REQUEST', 'Provider rejected request parameters');
 }
-const usageOf = (u) => u && (u.prompt_tokens != null || u.completion_tokens != null)
-  ? { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, total: u.total_tokens ?? (u.prompt_tokens || 0) + (u.completion_tokens || 0) } : null;
+/** Cached prompt tokens: OpenAI/OpenRouter/most compatibles report prompt_tokens_details.cached_tokens; DeepSeek reports prompt_cache_hit_tokens. */
+function usageOf(u) {
+  if (!u || (u.prompt_tokens == null && u.completion_tokens == null)) return null;
+  const out = { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, total: u.total_tokens ?? (u.prompt_tokens || 0) + (u.completion_tokens || 0) };
+  const cached = (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || u.prompt_cache_hit_tokens || 0;
+  if (cached) out.cachedInput = cached; return out;
+}
 
 async function chat(c, req) {
   const { data } = await post(c, req, {}, req.signal);

@@ -1,4 +1,4 @@
-import { h, clear, GET, POST, toast, errMsg, fmt, skeleton, guard, confirmDialog, renderMarkdown } from '../core.js';
+import { h, clear, GET, POST, toast, errMsg, fmt, skeleton, guard, confirmDialog, renderMarkdown, pageHead } from '../core.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 
@@ -18,6 +18,7 @@ export async function renderTrain(root) {
   clear(root).append(skeleton(4));
   let d;
   try { d = await GET('/trainer/status?start=1'); } catch (e) { clear(root).append(serviceError(root, errMsg(e))); return; }
+  if (d.service && d.service.available === false) { clear(root).append(h('div', { class: 'page' }, pageHead('MaxCoder', t('train.intro'), null, 'cpu'), h('div', { class: 'callout' }, icon('info', { size: 18 }), h('div', { class: 'c-body' }, h('div', { class: 'c-title' }, t('mc.localOnly')), h('p', null, t('mc.localOnlyD')))), h('div', { class: 'row', style: { marginTop: '16px' } }, h('a', { class: 'btn primary', href: '#/providers' }, icon('plug', { size: 16 }), t('prov.addKey')), h('a', { class: 'btn', href: '#/chat' }, icon('chat', { size: 16 }), t('nav.chat'))))); return; }
 
   // ---------------------------------------------------------------- training settings + model family
   const inputs = {}; let formCfg = null;
@@ -89,8 +90,7 @@ export async function renderTrain(root) {
 
   const stat = (label, el, extra) => h('div', { class: 'card' }, h('span', { class: 'muted sm' }, label), el, extra || null);
   clear(root).append(h('div', { class: 'wrap' },
-    h('div', { class: 'row' }, h('h2', { class: 'grow mm-title' }, icon('cpu', { size: 22 }), 'MaxCoder'), connectBtn, els.badge),
-    h('p', { class: 'muted' }, t('train.intro')),
+    pageHead('MaxCoder', t('train.intro'), [els.badge, h('button', { class: 'btn primary', onclick: () => { location.hash = '#/chat'; } }, icon('chat', { size: 16 }), h('span', null, t('mc.back')))], 'cpu'),
     h('div', { class: 'mm-grid', style: { gridTemplateColumns: '1fr' } },
       h('div', { class: 'card' }, h('div', { class: 'row', style: { marginBottom: '10px' } }, modeChat, modeCoder), chatBox,
         coderBox = h('div', { hidden: true }, h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'muted sm' }, t('train.model')), genModel), prompt,
@@ -176,7 +176,7 @@ export async function renderTrain(root) {
 }
 
 function serviceError(root, msg) {
-  return h('div', { class: 'wrap' }, h('h2', { class: 'mm-title' }, icon('cpu', { size: 22 }), 'MaxCoder'), h('div', { class: 'card' }, h('p', null, t('train.serviceDown')), h('pre', { class: 'mm-log', dir: 'ltr' }, msg), h('p', { class: 'muted sm', dir: 'ltr' }, 'pip install -r trainer/requirements.txt'),
+  return h('div', { class: 'wrap' }, pageHead('MaxCoder', t('train.intro'), null, 'cpu'), h('div', { class: 'card' }, h('p', null, t('train.serviceDown')), h('pre', { class: 'mm-log', dir: 'ltr' }, msg), h('p', { class: 'muted sm', dir: 'ltr' }, 'pip install -r trainer/requirements.txt'),
     h('button', { class: 'btn primary', onclick: () => renderTrain(root) }, icon('refresh', { size: 16 }), h('span', null, t('train.retry')))));
 }
 

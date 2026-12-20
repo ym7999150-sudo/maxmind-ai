@@ -1,4 +1,4 @@
-import { h, clear, state, GET, errMsg, emptyState, skeleton } from '../core.js';
+import { h, clear, state, GET, errMsg, emptyState, skeleton, pageHead } from '../core.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 const NS = 'http://www.w3.org/2000/svg'; const S = (tag, a = {}, ...k) => { const e = document.createElementNS(NS, tag); for (const [x, v] of Object.entries(a)) e.setAttribute(x, v); k.forEach((c) => e.append(c)); return e; };
@@ -134,7 +134,7 @@ export async function renderMap(root) {
   const bar = h('div', { class: 'mapbar' }, search, chips, h('span', { class: 'grow' }), h('span', { class: 'muted sm' }, t('map.counts', { p: nProv, m: nModels })), modelsBtn,
     h('div', { class: 'row', style: { gap: '4px' } }, h('button', { class: 'btn sm', 'aria-label': 'zoom in', onclick: () => zoomAt({ x: 0, y: 0 }, 1.25, true) }, '＋'), h('button', { class: 'btn sm', 'aria-label': 'zoom out', onclick: () => zoomAt({ x: 0, y: 0 }, 0.8, true) }, '－'), h('button', { class: 'btn sm', onclick: fit }, t('map.fit')), resetBtn, full));
   const box = h('div', { class: 'mapbox' }, svg, tip, side, h('div', { class: 'maphint muted' }, t('map.hint')));
-  clear(root).append(h('div', { class: 'wrap' }, h('h2', null, t('map.title')), h('p', { class: 'muted' }, t('map.intro') + (d.truncatedModels ? ' ' + t('map.truncated', { n: d.truncatedModels }) : '')), bar, box));
+  clear(root).append(h('div', { class: 'page' }, pageHead(t('map.title'), t('map.intro') + (d.truncatedModels ? ' ' + t('map.truncated', { n: d.truncatedModels }) : ''), null, 'network'), bar, box));
   draw(); fit(); renderSide();
 
   // animate ONLY while a real request is routing (unchanged behaviour)

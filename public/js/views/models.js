@@ -1,4 +1,4 @@
-import { h, clear, GET, PATCH, toast, errMsg, modal, fmt, badge, stateBadge, skeleton, emptyState, field, sw, guard, state } from '../core.js';
+import { h, clear, GET, PATCH, toast, errMsg, modal, fmt, badge, stateBadge, skeleton, emptyState, field, sw, guard, state, pageHead, stat } from '../core.js';
 import { t } from '../i18n.js';
 import { capChips } from './providers.js';
 
@@ -15,10 +15,9 @@ function draw() {
   clear(root);
   const list = models.filter((m) => (!f.conn || m.connectionId === f.conn) && (!f.status || m.health.state === f.status) && (f.enabled === '' || String(m.profile.enabled) === f.enabled) && (!f.q || (m.modelId + m.name + m.providerName).toLowerCase().includes(f.q.toLowerCase())));
   const en = models.filter((m) => m.profile.enabled).length, hy = models.filter((m) => m.health.state === 'HEALTHY').length, usable = models.filter((m) => m.profile.enabled && m.health.state === 'HEALTHY' && m.connectionStatus === 'VALID').length;
-  root.append(h('div', { class: 'wrap' }, h('div', { class: 'row', style: { marginBottom: '8px' } }, h('h2', { style: { margin: 0 } }, t('models.title'))),
-    h('p', { class: 'muted' }, t('models.intro')),
-    h('div', { class: 'kv', style: { marginBottom: '14px' } }, kvc(t('models.total'), models.length), kvc(t('models.healthy'), hy), kvc(t('models.enabled'), en), kvc(t('models.usable'), usable)),
-    h('div', { class: 'row', style: { marginBottom: '10px' } }, h('input', { type: 'search', placeholder: t('common.search'), value: f.q, 'aria-label': t('common.search'), style: { maxWidth: '240px' }, oninput: (e) => { f.q = e.target.value; clearTimeout(draw.t); draw.t = setTimeout(() => { draw(); const i = root.querySelector('input[type=search]'); i.focus(); i.setSelectionRange(f.q.length, f.q.length); }, 200); } }),
+  root.append(h('div', { class: 'page' }, pageHead(t('models.title'), t('models.intro'), null, 'blocks'),
+    h('div', { class: 'stats', style: { marginBottom: '18px' } }, stat(t('models.total'), fmt.num(models.length), { ico: 'layers' }), stat(t('models.healthy'), fmt.num(hy), { ico: 'activity', tone: 'ok' }), stat(t('models.enabled'), fmt.num(en), { ico: 'checkCircle', tone: 'info' }), stat(t('models.usable'), fmt.num(usable), { ico: 'bolt', tone: usable ? 'ok' : 'warn' })),
+    h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: t('common.search'), value: f.q, 'aria-label': t('common.search'), style: { maxWidth: '240px' }, oninput: (e) => { f.q = e.target.value; clearTimeout(draw.t); draw.t = setTimeout(() => { draw(); const i = root.querySelector('input[type=search]'); i.focus(); i.setSelectionRange(f.q.length, f.q.length); }, 200); } }),
       h('select', { style: { width: 'auto' }, 'aria-label': t('models.connection'), onchange: (e) => { f.conn = e.target.value; draw(); } }, h('option', { value: '' }, t('models.allConns')), conns.map((c) => h('option', { value: c.id, selected: f.conn === c.id }, `${c.name} (${c.provider.name})`))),
       h('select', { style: { width: 'auto' }, 'aria-label': t('models.health'), onchange: (e) => { f.status = e.target.value; draw(); } }, h('option', { value: '' }, t('models.anyHealth')), ['HEALTHY', 'DEGRADED', 'RATE_LIMITED', 'AUTH_FAILED', 'UNAVAILABLE', 'TIMEOUT', 'UNKNOWN'].map((s) => h('option', { value: s, selected: f.status === s }, t('state.' + s)))),
       h('select', { style: { width: 'auto' }, 'aria-label': t('models.enabledCol'), onchange: (e) => { f.enabled = e.target.value; draw(); } }, h('option', { value: '' }, t('models.anyEnabled')), h('option', { value: 'true', selected: f.enabled === 'true' }, t('models.onlyEnabled')), h('option', { value: 'false', selected: f.enabled === 'false' }, t('models.onlyDisabled'))),

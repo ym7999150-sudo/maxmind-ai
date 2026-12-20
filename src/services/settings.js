@@ -5,8 +5,8 @@ const DEFAULTS = {
   language: 'en', theme: 'system', accent: '#6d8bff',
   chat: { mode: 'auto', systemPrompt: '', maxOutputTokens: 2048, showRequestDetails: true },
   team: { teamMode: 'automatic', maxTeamSize: 3, maxCalls: 5, reviewOnMedium: false, multiModel: true, selectedTeam: [], manualModelKey: null },
-  tokens: { maxInputTokens: 6000, priority: 'normal', cacheEnabled: true, cacheThreshold: 0.92, cacheTtlHours: 24, keepLast: 4 },
-  router: { weights: { ...DEFAULT_WEIGHTS } },
+  tokens: { maxInputTokens: 6000, priority: 'normal', cacheEnabled: true, cacheThreshold: 0.92, cacheTtlHours: 24, keepLast: 4, adaptiveOutput: true, concise: true, cacheFriendly: true, providerCache: true, compressHistory: true },
+  router: { weights: { ...DEFAULT_WEIGHTS }, preset: 'balanced' },
   memory: { enabled: true },
   files: { maxDocTokens: 1500 },
   voice: { lang: 'auto' },
@@ -23,6 +23,8 @@ const RULES = { // key path -> validator/clamp
   'team.manualModelKey': (v) => v === null || typeof v === 'string' ? v : undefined,
   'tokens.maxInputTokens': (v) => num(v, 500, 200000), 'tokens.priority': (v) => ['low', 'normal', 'high'].includes(v) ? v : undefined, 'tokens.cacheEnabled': bool,
   'tokens.cacheThreshold': (v) => num(v, 0.5, 1), 'tokens.cacheTtlHours': (v) => num(v, 1, 720), 'tokens.keepLast': (v) => num(v, 1, 12),
+  'tokens.adaptiveOutput': bool, 'tokens.concise': bool, 'tokens.cacheFriendly': bool, 'tokens.providerCache': bool, 'tokens.compressHistory': bool,
+  'router.preset': (v) => ['balanced', 'economy', 'quality', 'custom'].includes(v) ? v : undefined,
   'router.weights': (v) => { if (!v || typeof v !== 'object') return; const o = {}; for (const k of Object.keys(DEFAULT_WEIGHTS)) { const n = num(v[k], 0, 100); o[k] = n === undefined ? DEFAULT_WEIGHTS[k] : n; } return o; },
   'memory.enabled': bool, 'files.maxDocTokens': (v) => num(v, 200, 20000), 'voice.lang': (v) => typeof v === 'string' && v.length <= 12 ? v : undefined,
   'notifications.toasts': bool, 'advanced.healthTtlMinutes': (v) => num(v, 1, 1440)
@@ -31,16 +33,16 @@ function num(v, a, b) { v = Number(v); return Number.isFinite(v) ? Math.min(b, M
 function bool(v) { return typeof v === 'boolean' ? v : undefined; }
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
-function getSettings(db, userId) {
-  const row = db.get('SELECT json FROM user_settings WHERE user_id=?', userId);
+async function getSettings(db, userId) {
+  const row = await db.get('SELECT json FROM user_settings WHERE user_id=?', userId);
   const stored = row ? JSON.parse(row.json) : {};
   const s = clone(DEFAULTS);
   for (const [k, v] of Object.entries(stored)) { if (v && typeof v === 'object' && !Array.isArray(v) && s[k] && typeof s[k] === 'object') Object.assign(s[k], v); else if (k in s) s[k] = v; }
   return s;
 }
 /** patch: nested object. Unknown keys and invalid values are ignored; returns list of applied paths. */
-function updateSettings(db, userId, patch) {
-  const cur = getSettings(db, userId); const applied = [];
+async function updateSettings(db, userId, patch) {
+  const cur = await getSettings(db, userId); const applied = [];
   const walk = (obj, prefix, target) => {
     for (const [k, v] of Object.entries(obj || {})) {
       const p = prefix ? `${prefix}.${k}` : k;
@@ -49,7 +51,7 @@ function updateSettings(db, userId, patch) {
     }
   };
   walk(patch, '', cur);
-  db.run('INSERT INTO user_settings(user_id,json) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET json=excluded.json', userId, JSON.stringify(cur));
+  await db.run('INSERT INTO user_settings(user_id,json) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET json=excluded.json', userId, JSON.stringify(cur));
   return { settings: cur, applied };
 }
 module.exports = { getSettings, updateSettings, DEFAULTS };
