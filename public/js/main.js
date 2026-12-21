@@ -1,6 +1,7 @@
 import { h, $, clear, state, GET, POST, PUT, PATCH, DEL, toast, errMsg, applyTheme, confirmDialog, modal, downloadAuthed, field, guard, menu, menuButton, closeMenu, initTooltips, kbd, modKey, iconBtn } from './core.js';
 import { t, setLang, initLang, getLang, LANGS } from './i18n.js';
 import { maybeOnboard, openTour } from './onboard.js';
+import { initPet, showPet, hidePet } from './pet.js';
 import { renderChat, openChat, newChat, chatHooks, focusComposer, isBusy, stopGeneration } from './views/chat.js';
 import { renderProviders, providersHooks, addKeyWizard } from './views/providers.js';
 import { renderModels } from './views/models.js';
@@ -42,7 +43,7 @@ async function boot() {
   try { me = await GET('/auth/me'); } catch { return loginScreen(); }
   state.user = me.user; state.csrf = me.csrf; state.settings = me.settings; state.mockMode = me.mockMode; state.openAccess = !!me.openAccess;
   await setLang(state.settings.language, { persist: true }); applyTheme(state.settings);
-  if (me.user.mustChangePassword) return pwScreen(); shell(); maybeOnboard();
+  if (me.user.mustChangePassword) return pwScreen(); shell(); maybeOnboard(); initPet();
 }
 async function switchLang(l) { await setLang(l); if (state.user) { try { state.settings = await PUT('/settings', { language: l }); } catch { /* ignore */ } shell(); } else loginScreen(); }
 async function setTheme(theme) { state.settings.theme = theme; applyTheme(state.settings); try { state.settings = await PUT('/settings', { theme }); } catch { /* ignore */ } }
@@ -218,6 +219,7 @@ function openPalette() {
     { group: t('cmd.actions'), label: t('cmd.toggleSide'), icon: 'sidebar', hint: kbd(modKey, 'B'), run: () => (mobile() ? appEl.classList.toggle('drawer-open') : toggleRail()) },
     { group: t('cmd.actions'), label: t('shell.shortcuts'), icon: 'keyboard', hint: kbd(modKey, '/'), run: shortcutsModal },
     { group: t('cmd.actions'), label: t('ob.guide'), icon: 'help', run: () => openTour() },
+    { group: t('cmd.actions'), label: document.querySelector('.maxi') ? t('pet.hide') : t('pet.show'), icon: 'sparkles', run: () => (document.querySelector('.maxi') ? hidePet() : showPet()) },
     ...['account', 'security', 'appearance', 'chat', 'tokens', 'memory', 'files', 'voice'].map((s) => ({ group: t('cmd.settings'), label: t('set.' + s), icon: 'sliders', run: () => { location.hash = '#/settings'; setTimeout(() => { const el = document.getElementById('s-' + s); el && el.scrollIntoView({ behavior: 'smooth' }); }, 250); } })),
     ...state.chats.slice(0, 30).map((c) => ({ group: t('cmd.chats'), label: c.title, icon: 'chat', run: () => openFromList(c.id) })),
     state.openAccess ? null : { group: t('cmd.actions'), label: t('cmd.signOut'), icon: 'logout', run: signOut }

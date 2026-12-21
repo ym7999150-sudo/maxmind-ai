@@ -90,3 +90,12 @@ test('engines: a running Ollama is found and connected with its models; the phon
   app.cfg.remoteToken = 'r'.repeat(48); const ok = await fetch(app.base + '/api/auth/remote?t=' + 'r'.repeat(48), { redirect: 'manual' }); assert.equal(ok.status, 302); assert.match(ok.headers.get('set-cookie'), /mm_sid=/);
   assert.equal((await fetch(app.base + '/api/auth/remote?t=' + 'q'.repeat(48), { redirect: 'manual' })).status, 403);
 });
+
+test('voice: with no speech model, the server asks for the free offline engine (desktop) and explains on Vercel', async (t) => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-stt-')); process.env.MAXMIND_HOME = home; const app = await startApp(); delete process.env.MAXMIND_HOME; t.after(async () => { await app.close(); fs.rmSync(home, { recursive: true, force: true }); });
+  const c = await readyClient(app.base); const wav = Buffer.alloc(44 + 3200).toString('base64');
+  const st = (await c.get('/api/voice/local')).json; assert.equal(typeof st.available, 'boolean'); assert.equal(st.ready, false);
+  const r = await c.post('/api/voice/transcribe', { audioBase64: wav, mime: 'audio/wav', lang: 'ar' });
+  if (st.available) { assert.equal(r.status, 409); assert.equal(r.json.error.code, 'STT_INSTALL'); } else assert.equal(r.status, 501);
+});

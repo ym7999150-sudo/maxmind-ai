@@ -1,6 +1,6 @@
 {
   "name": "maxmind-ai",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "private": true,
   "description": "MAXMIND AI — unified AI workspace: bring your own API keys, user-controlled routing and AI teams, and the strongest local token saver. Runs locally or on Vercel.",
   "main": "server.js",

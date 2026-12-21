@@ -221,7 +221,7 @@ function send() {
   atts = []; renderAtts(); stickBottom = true; renderList();
   run({ text, chatId: state.chatId, attachmentIds, critical: renderChat.critical && renderChat.critical() });
 }
-function setBusy(b) { busy = b; if (!sendBtn) return; sendBtn.classList.toggle('stop', b); sendBtn.replaceChildren(icon(b ? 'stop' : 'arrowUp', { size: 18, stroke: 2.2 })); sendBtn.setAttribute('aria-label', b ? t('chat.stop') : t('chat.send')); sendBtn.setAttribute('data-tip', b ? t('chat.stop') : t('chat.send')); sendBtn.disabled = !b && !(inputEl && inputEl.value.trim()); }
+function setBusy(b) { busy = b; window.dispatchEvent(new CustomEvent('mm:busy', { detail: b })); if (!sendBtn) return; sendBtn.classList.toggle('stop', b); sendBtn.replaceChildren(icon(b ? 'stop' : 'arrowUp', { size: 18, stroke: 2.2 })); sendBtn.setAttribute('aria-label', b ? t('chat.stop') : t('chat.send')); sendBtn.setAttribute('data-tip', b ? t('chat.stop') : t('chat.send')); sendBtn.disabled = !b && !(inputEl && inputEl.value.trim()); }
 const stageText = (d) => d.key === 'analyzing' ? t('stage.analyzing') : d.key === 'drafting' ? t('stage.drafting') : d.key === 'reviewing' ? `${t('stage.reviewing')} · ${short(d.model)}` : d.key === 'synthesizing' ? `${t('stage.synthesizing')} · ${short(d.model)}` : d.key === 'fallback' ? `${t('stage.fallback')} · ${short(d.model)}` : `${t('stage.answering')} · ${short(d.model)}`;
 
 async function run(payload) {

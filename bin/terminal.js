@@ -163,7 +163,8 @@ async function main() {
     const m = (await models())[0]; out();
     if (W() >= 66 && tty) ART.forEach((l, i) => out('  ' + grad(l, i * 0.04))); else out('  ' + grad('M A X M I N D'));
     out();
-    box([`${P('✻')} Welcome to ${B('MAXMIND Code')}${D('  v' + VERSION)}`, '', D('  /help for help, ? for shortcuts'), '', `  ${D('cwd:')}   ${project.root}`, `  ${D('model:')} ${m ? C(m.modelId) : Y('none yet: /key, or Qwen from the app')}`, `  ${D('mode:')}  ${mode} ${D('· ' + MODES[mode])}`]);
+    const ow = [C(' ,_, '), A('(') + Y('O,O') + A(')'), A('/)  )'), Y(' " " ')];
+    box([`${ow[0]}   ${P('✻')} Welcome to ${B('MAXMIND Code')}${D('  v' + VERSION)}`, `${ow[1]}   ${D('Maxi here. /help for help, ? for shortcuts')}`, ow[2], ow[3], `  ${D('cwd:')}   ${project.root}`, `  ${D('model:')} ${m ? C(m.modelId) : Y('none yet: /key, or Qwen from the app')}`, `  ${D('mode:')}  ${mode} ${D('· ' + MODES[mode])}`]);
     out(); out(D(' Tips for getting started:')); out();
     [`Ask MAXMIND to build, explain or fix code in this folder`, `Use ${A('@')} to point at a file, ${A('!')} to run a shell command`, `Press ${A('Shift+Tab')} to change what it may do without asking`, `Type ${A('/')} to see every command`].forEach((t, i) => out(D(` ${i + 1}. `) + t)); out();
   }

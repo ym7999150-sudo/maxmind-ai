@@ -13,23 +13,22 @@ const LOGO = {
   github: '<path d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.2-1.2-3.2-1.2-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.1-.2-4.4-1.1-4.4-4.7 0-1 .4-1.9 1-2.6-.1-.2-.4-1.2.1-2.5 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.2 2.6-1 2.6-1 .5 1.3.2 2.3.1 2.5.6.7 1 1.5 1 2.6 0 3.7-2.3 4.5-4.4 4.7.3.3.6.9.6 1.8v2.6c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z" fill="currentColor" stroke="none"/>'
 };
 export const logo = (k, s = 22) => { const sp = h('span', { class: 'os-logo' }); sp.innerHTML = `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">${LOGO[k]}</svg>`; return sp; };
-const myOS = () => { const u = navigator.userAgent; if (/Kali/i.test(u)) return 'kali'; return /Windows/.test(u) ? 'windows' : /Mac/.test(u) && !/iPhone|iPad/.test(u) ? 'mac' : /Linux/.test(u) && !/Android/.test(u) ? 'linux' : null; };
+const myOS = () => { const u = navigator.userAgent; return /Windows/.test(u) ? 'windows' : /Mac/.test(u) && !/iPhone|iPad/.test(u) ? 'mac' : /Linux/.test(u) && !/Android/.test(u) ? 'linux' : null; };
 const copyBox = (cmd) => h('div', { class: 'cmd' }, h('code', { dir: 'ltr' }, cmd), h('button', { class: 'btn ghost icon sm', type: 'button', 'aria-label': t('common.copy'), 'data-tip': t('common.copy'), onclick: async (e) => { await navigator.clipboard.writeText(cmd); const b = e.currentTarget; b.classList.add('ok'); b.replaceChildren(icon('check', { size: 15 })); toast(t('common.copied'), 'ok'); setTimeout(() => { b.classList.remove('ok'); b.replaceChildren(icon('copy', { size: 15 })); }, 1600); } }, icon('copy', { size: 15 })));
 
 export function downloadCards() {
   const me = myOS();
-  const card = (os, title, sub, files, extra) => h('div', { class: 'dl-card' + (me === os ? ' mine' : ''), style: { '--d': ['windows', 'mac', 'kali', 'linux'].indexOf(os) * 90 + 'ms' } }, me === os ? h('span', { class: 'dl-mine' }, t('dl.yours')) : null,
+  const card = (os, title, sub, files, extra) => h('div', { class: 'dl-card' + (me === os ? ' mine' : ''), style: { '--d': ['mac', 'windows', 'linux'].indexOf(os) * 90 + 'ms' } }, me === os ? h('span', { class: 'dl-mine' }, t('dl.yours')) : null,
     h('div', { class: 'dl-head' }, logo(os === 'mac' ? 'apple' : os, 30), h('div', null, h('h3', null, title), h('p', { class: 'muted sm' }, sub))),
-    h('div', { class: 'dl-files' }, files.map(([label, file, hint]) => h('a', { class: 'btn ' + (hint ? '' : 'primary'), href: REL + file, rel: 'noopener' }, icon('download', { size: 16 }), h('span', null, label), hint ? h('small', { class: 'muted' }, hint) : null))), extra);
+    h('div', { class: 'dl-files' }, files.map(([label, file, hint]) => h('a', { class: 'btn ' + (hint ? '' : 'primary'), href: REL + file, rel: 'noopener' }, icon('download', { size: 16 }), h('span', { dir: /^[.A-Za-z]/.test(label) ? 'ltr' : null }, label), hint ? h('small', { class: 'muted' }, hint) : null))), extra);
   return h('div', { class: 'dl' },
     h('div', { class: 'dl-grid' },
+      card('mac', 'Apple', t('dl.macSub'), [['Apple Silicon (M1–M4)', 'MAXMIND-macos-arm64.dmg'], ['Intel Mac', 'MAXMIND-macos-x64.dmg', 'x64']], h('p', { class: 'xs muted' }, t('dl.macNote'))),
       card('windows', 'Windows', t('dl.winSub'), [[t('dl.app'), 'MAXMIND-windows-x64.exe'], [t('dl.terminal'), 'maxmind-terminal-windows-x64.exe', 'CLI']], h('p', { class: 'xs muted' }, t('dl.winNote'))),
-      card('mac', 'macOS', t('dl.macSub'), [['Apple Silicon (M1-M4)', 'MAXMIND-macos-arm64.dmg'], ['Intel', 'MAXMIND-macos-x64.dmg', 'x64']], h('p', { class: 'xs muted' }, t('dl.macNote'))),
-      card('kali', 'Kali Linux', t('dl.kaliSub'), [['.deb (apt)', 'maxmind-linux-x64.deb']], h('div', null, copyBox('sudo apt install ./maxmind-linux-x64.deb'), h('p', { class: 'xs muted' }, t('dl.kaliNote')))),
-      card('linux', 'Linux', t('dl.linuxSub'), [['.deb (Ubuntu / Debian / Mint)', 'maxmind-linux-x64.deb'], ['.tar.gz', 'maxmind-linux-x64.tar.gz', t('dl.any')]], h('p', { class: 'xs muted' }, t('dl.linuxNote')))),
+      card('linux', 'Linux', t('dl.linuxSub'), [['.deb', 'maxmind-linux-x64.deb'], ['.tar.gz', 'maxmind-linux-x64.tar.gz', t('dl.any')]], h('div', null, h('div', { class: 'distros' }, ['Ubuntu', 'Debian', 'Kali', 'Mint', 'Pop!_OS', 'Fedora', 'Arch'].map((d) => h('span', null, d))), copyBox('sudo apt install ./maxmind-linux-x64.deb'), h('p', { class: 'xs muted' }, t('dl.linuxNote'))))),
     h('div', { class: 'dl-term' }, h('div', { class: 'dl-term-head' }, icon('terminal', { size: 20 }), h('div', null, h('h3', null, t('dl.termTitle')), h('p', { class: 'muted sm' }, t('dl.termSub')))),
       h('div', { class: 'term-demo', dir: 'ltr', 'aria-hidden': 'true' }, h('span', { class: 'tp' }, '❯ '), h('span', { class: 'tt' }, 'maxmind D:\\MOMO'), h('span', { class: 'caret' })),
-      h('div', { class: 'dl-cmds' }, h('b', null, 'Windows'), copyBox('maxmind-terminal-windows-x64.exe "D:\\MOMO"'), h('b', null, 'Linux'), copyBox('sudo apt install ./maxmind-linux-x64.deb && maxmind ~/my-project'), h('b', null, 'macOS'), copyBox('sudo ln -sf /Applications/MAXMIND.app/Contents/Resources/maxmind /usr/local/bin/maxmind'))),
+      h('div', { class: 'dl-cmds' }, h('b', null, t('dl.everywhere')), copyBox('maxmind'), h('b', null, t('dl.inFolder')), copyBox('maxmind D:\\MOMO\\my-project'), h('b', null, t('dl.phone')), copyBox('/remote'))),
     h('p', { class: 'xs muted center' }, h('a', { href: REPO + '/releases', target: '_blank', rel: 'noopener' }, logo('github', 14), ' ', t('dl.all'))));
 }
 export function renderDownload(root) {
