@@ -40,6 +40,29 @@ static class Boot
     }
     public static string Quote(string a) { return "\"" + a.Replace("\\\"", "\\\\\"").Replace("\"", "\\\"") + (a.EndsWith("\\") ? "\\" : "") + "\""; }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);
+    /// Puts a "maxmind" command in %LOCALAPPDATA%\MAXMIND\bin and that folder on this user's PATH (no admin needed),
+    /// so the terminal version runs from any folder in a new terminal. Returns true the first time PATH is changed.
+    public static bool InstallCommand(string dir)
+    {
+        if (Environment.GetEnvironmentVariable("MAXMIND_HOME") != null) return false; // a custom data folder (tests, portable use): leave PATH alone
+        try
+        {
+            string bin = Path.Combine(Home, "bin"); Directory.CreateDirectory(bin);
+            string cmd = "@echo off\r\nsetlocal\r\nif not defined MAXMIND_HOME set \"MAXMIND_HOME=" + Home + "\"\r\nset \"ALLOW_INSECURE_LOCAL=1\"\r\nset \"FORCE_COLOR=1\"\r\n\"" + Path.Combine(dir, "node.exe") + "\" \"" + Path.Combine(dir, "app", "bin", "terminal.js") + "\" %*\r\n";
+            string f = Path.Combine(bin, "maxmind.cmd"); if (!File.Exists(f) || File.ReadAllText(f) != cmd) File.WriteAllText(f, cmd, new UTF8Encoding(false));
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Environment"))
+            {
+                string cur = (k.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string) ?? "";
+                foreach (string part in cur.Split(';')) if (part.Trim().TrimEnd('\\').Equals(bin, StringComparison.OrdinalIgnoreCase)) return false;
+                k.SetValue("Path", cur.Length == 0 ? bin : cur.TrimEnd(';') + ";" + bin, Microsoft.Win32.RegistryValueKind.ExpandString);
+            }
+            UIntPtr r; SendMessageTimeout((IntPtr)0xffff, 0x1A, UIntPtr.Zero, "Environment", 2, 3000, out r); // tell open programs that PATH changed
+            return true;
+        }
+        catch (Exception e) { try { File.AppendAllText(Path.Combine(Home, "launcher.log"), DateTime.Now + " command: " + e.Message + Environment.NewLine); } catch { } return false; }
+    }
+
     // Every child process dies with the launcher, even if it crashes.
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string n);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr j, int c, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION i, uint l);
@@ -62,6 +85,7 @@ static class Program
     {
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
         string dir; try { dir = Boot.Ensure(s => Console.Error.WriteLine(s)); } catch (Exception e) { Console.Error.WriteLine("Could not unpack MAXMIND: " + e.Message); return 1; }
+        if (Boot.InstallCommand(dir)) Console.Error.WriteLine("\u2714 The \"maxmind\" command is installed. In any new terminal, go to a folder and type: maxmind\n");
         var sb = new StringBuilder(Boot.Quote(Path.Combine(dir, "app", "bin", "terminal.js")));
         foreach (string a in args) sb.Append(' ').Append(Boot.Quote(a));
         var psi = new ProcessStartInfo(Path.Combine(dir, "node.exe"), sb.ToString()) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
@@ -85,7 +109,7 @@ static class Program
         if (!first) { File.WriteAllText(Path.Combine(Boot.Home, "open-request.txt"), Folder ?? "*"); return; } // the open window picks this up
         var splash = new Splash(); splash.Show(); Application.DoEvents();
         string dir;
-        try { dir = Boot.Ensure(s => { splash.Say(s); Application.DoEvents(); }); StartServer(dir, splash); }
+        try { dir = Boot.Ensure(s => { splash.Say(s); Application.DoEvents(); }); Boot.InstallCommand(dir); StartServer(dir, splash); }
         catch (Exception e) { splash.Close(); MessageBox.Show("MAXMIND could not start:\n\n" + e.Message + "\n\nLog: " + Path.Combine(Boot.Home, "server.log"), "MAXMIND AI", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         string wv = Path.Combine(dir, "wv");
         AppDomain.CurrentDomain.AssemblyResolve += (s, e) => { string p = Path.Combine(wv, new AssemblyName(e.Name).Name + ".dll"); return File.Exists(p) ? Assembly.LoadFrom(p) : null; };

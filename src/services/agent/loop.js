@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('fs');
 const path = require('path');
 const TE = require('@maxmind-ai/token-engine');
 const { ProviderError } = require('@maxmind-ai/core');
@@ -39,7 +40,10 @@ function parseTools(text) {
   return { calls, open };
 }
 
+/** MAXMIND.md in the project folder holds the user's standing instructions for that project (like a README for the agent). */
+function projectFile(ws) { if (!ws.root) return ''; try { const f = path.join(ws.root, 'MAXMIND.md'); const st = fs.statSync(f); return st.isFile() && st.size < 40000 ? fs.readFileSync(f, 'utf8').trim() : ''; } catch { return ''; } }
 function system({ ws, names, plugins, skills, memories, notes, custom, lang }) {
+  const pf = projectFile(ws);
   const docs = names.map((n) => `- ${n}: ${DOC[n]}`).join('\n') + (plugins.length ? '\nPlugin tools (one arg "json" holding the arguments object):\n' + plugins.map((p) => `- ${p.full}: ${String(p.description || '').slice(0, 200)} schema ${JSON.stringify(p.inputSchema || {}).slice(0, 600)}`).join('\n') : '');
   return `You are MAXMIND Code, an expert software engineer working inside a project workspace. You act with tools, then report briefly.
 
@@ -63,7 +67,7 @@ RULES
 - Never perform payments, enter passwords, or delete things outside the project unless the user asked for exactly that.
 - When finished, reply without any tool call: a short summary of what you built and how to run it, in the user's language${lang === 'ar' ? ' (Arabic)' : ''}.
 
-WORKSPACE: ${ws.root ? `folder ${ws.root} on the user's ${WIN ? 'Windows' : process.platform} computer` : 'private cloud workspace (files only; commands cannot run here)'}${notes ? `\n\nPROJECT NOTES\n${notes}` : ''}${skills.length ? `\n\nSKILLS (call use_skill before work they cover)\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : ''}${memories.length ? `\n\nABOUT THE USER\n- ${memories.join('\n- ')}` : ''}${custom ? `\n\nUSER INSTRUCTIONS\n${custom}` : ''}`;
+WORKSPACE: ${ws.root ? `folder ${ws.root} on the user's ${WIN ? 'Windows' : process.platform} computer` : 'private cloud workspace (files only; commands cannot run here)'}${pf ? `\n\nPROJECT INSTRUCTIONS (MAXMIND.md, follow them)\n${pf}` : ''}${notes ? `\n\nPROJECT NOTES\n${notes}` : ''}${skills.length ? `\n\nSKILLS (call use_skill before work they cover)\n${skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}` : ''}${memories.length ? `\n\nABOUT THE USER\n- ${memories.join('\n- ')}` : ''}${custom ? `\n\nUSER INSTRUCTIONS\n${custom}` : ''}`;
 }
 
 const asParts = (c) => typeof c === 'string' ? [{ type: 'text', text: c }] : c;

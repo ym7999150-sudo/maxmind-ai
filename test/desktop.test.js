@@ -76,3 +76,17 @@ test('open access: no password screen; the first visit signs in and can write ri
   assert.equal(w.status, 200);
   const bad = await fetch(app.base + '/api/settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: '{}' }); assert.equal(bad.status, 403);
 });
+
+test('engines: a running Ollama is found and connected with its models; the phone link signs in only with its secret', async (t) => {
+  const fake = http.createServer((q, s) => { s.setHeader('content-type', 'application/json'); if (q.url.endsWith('/models')) return s.end('{"data":[{"id":"llama3.2:1b"},{"id":"qwen2.5:0.5b"}]}'); let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => s.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } }))); });
+  const busy = await new Promise((r) => { fake.once('error', () => r(true)); fake.listen(11434, '127.0.0.1', () => r(false)); }); if (busy) return t.skip('port 11434 is in use');
+  const app = await startApp(); t.after(async () => { await app.close(); fake.close(); }); const c = await readyClient(app.base);
+  const list = (await c.get('/api/local/engines')).json.engines; const o = list.find((e) => e.id === 'ollama'); assert.ok(o); assert.deepEqual(o.models, ['llama3.2:1b', 'qwen2.5:0.5b']); assert.equal(o.connected, false);
+  const r = await c.post('/api/local/engines/ollama/connect', {}); assert.equal(r.status, 200); assert.equal(r.json.models, 2);
+  assert.equal((await c.get('/api/local/engines')).json.engines.find((e) => e.id === 'ollama').connected, true);
+  const conns = (await c.get('/api/connections')).json.connections; assert.ok(conns.some((x) => x.name === 'Ollama (this computer)' && x.stats.enabled === 2));
+  // phone link: no secret set → refused; with the secret → a session
+  assert.equal((await fetch(app.base + '/api/auth/remote?t=x'.padEnd(60, 'x'), { redirect: 'manual' })).status, 403);
+  app.cfg.remoteToken = 'r'.repeat(48); const ok = await fetch(app.base + '/api/auth/remote?t=' + 'r'.repeat(48), { redirect: 'manual' }); assert.equal(ok.status, 302); assert.match(ok.headers.get('set-cookie'), /mm_sid=/);
+  assert.equal((await fetch(app.base + '/api/auth/remote?t=' + 'q'.repeat(48), { redirect: 'manual' })).status, 403);
+});

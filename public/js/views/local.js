@@ -34,4 +34,9 @@ export async function renderLocal(root) {
       h('p', { class: 'xs muted' }, t('loc.credit'))));
   }
   paint(); if (s.installing && !s.installing.error && s.installing.phase !== 'ready') poll();
+  if (s.available) GET('/local/engines').then(({ engines }) => { if (!engines.length || !root.isConnected) return; const page = root.querySelector('.page.local'); const grid = page && page.querySelector('.lm-grid'); if (!grid) return;
+    const connect = guard(async (e, btn) => { btn.disabled = true; const r = await POST(`/local/engines/${e.id}/connect`); toast(t('loc.engOk', { n: r.models, e: e.name }), 'ok'); btn.replaceWith(h('span', { class: 'badge ok' }, icon('check', { size: 13 }), t('loc.engOn'))); });
+    grid.after(h('section', { class: 'section' }, h('h3', null, t('loc.engTitle')), h('p', { class: 'muted sm' }, t('loc.engSub')), h('div', { class: 'lm-grid' }, engines.map((e, i) => { const b = h('button', { class: 'btn primary sm', onclick: () => connect(e, b) }, icon('plug', { size: 14 }), t('loc.engConnect'));
+      return h('div', { class: 'lm-card on', style: { '--d': i * 70 + 'ms' } }, h('div', { class: 'lm-size' }, e.name), h('div', { class: 'lm-meta muted sm' }, t('loc.engModels', { n: e.models.length })), h('div', { class: 'muted xs mono' }, e.models.slice(0, 4).join(' · ')), e.connected ? h('span', { class: 'badge ok' }, icon('check', { size: 13 }), t('loc.engOn')) : b); }))));
+  }).catch(() => {});
 }

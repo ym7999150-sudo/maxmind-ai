@@ -14,7 +14,8 @@ const VERSION = require('../package.json').version;
 const tty = process.stdout.isTTY && !process.env.NO_COLOR; const c = (n) => (s) => tty ? `\x1b[${n}m${s}\x1b[0m` : String(s);
 const rgb = (r, g, b) => c(`38;2;${r};${g};${b}`);
 const A = rgb(167, 139, 250), C = rgb(34, 211, 238), P = rgb(244, 114, 182), D = c('90'), B = c('1'), I = c('3'), G = rgb(74, 222, 128), R = rgb(248, 113, 113), Y = rgb(250, 204, 21), U = c('4');
-const out = (s = '') => process.stdout.write(s + '\n'); const W = () => Math.max(40, Math.min(110, (process.stdout.columns || 90) - 1));
+/** Everything printed is kept, so the screen can be drawn again when the window changes size. */
+const shown_ = []; const out = (s = '') => { process.stdout.write(s + '\n'); shown_.push(s); if (shown_.length > 4000) shown_.splice(0, 1000); }; const W = () => Math.max(40, Math.min(110, (process.stdout.columns || 90) - 1));
 const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, ''); const vlen = (s) => [...strip(s)].length;
 const pad = (s, n) => s + ' '.repeat(Math.max(0, n - vlen(s)));
 const grad = (str, shift = 0) => { if (!tty) return str; const st = [[167, 139, 250], [34, 211, 238], [244, 114, 182]]; const n = str.length; return [...str].map((ch, i) => { const x = ((i / Math.max(1, n - 1)) + shift) % 1 * 2; const k = Math.min(1, Math.floor(x)); const t = x - k; const [p, q] = [st[k], st[k + 1]]; const c3 = p.map((v, j) => Math.round(v + (q[j] - v) * t)); return ch === ' ' ? ch : `\x1b[38;2;${c3.join(';')}m${ch}`; }).join('') + '\x1b[0m'; };
@@ -28,7 +29,7 @@ function box(lines, color = A, width = Math.min(W(), 72)) {
 
 const MODES = { ask: 'asks before edits and commands', edits: 'edits files, asks before commands', auto: 'runs everything without asking' };
 const MODE_HINT = { ask: () => D('⏸ ask before edits'), edits: () => G('⏵⏵ accept edits on'), auto: () => R('⏵⏵⏵ auto mode on') };
-const HELP = [['/cd <folder>', 'work in another folder'], ['/new [folder]', 'new session, here or in another folder'], ['/resume', 'continue an earlier session'], ['/model', 'choose the model'], ['/mode', 'ask | edits | auto (or Shift+Tab)'], ['/status', 'folder, model, mode, providers'], ['/cost', 'tokens used in this session'], ['/key', 'add an API key'], ['/max 1000000', 'output limit in tokens'], ['/computer', 'turn mouse/keyboard control on or off'], ['/skills', 'list skills'], ['/memory', 'show what is remembered'], ['/plugins', 'list, add <name> <command>, remove <name>'], ['/zip', 'save the project as a ZIP'], ['/clear', 'clear the screen'], ['/help', 'this list'], ['/exit', 'quit']];
+const HELP = [['/cd <folder>', 'work in another folder'], ['/init', 'write MAXMIND.md: how this project works, read every time'], ['/remote', 'control this session from your phone (QR code)'], ['/engines', 'connect Ollama / LM Studio running here'], ['/new [folder]', 'new session, here or in another folder'], ['/resume', 'continue an earlier session'], ['/model', 'choose the model'], ['/mode', 'ask | edits | auto (or Shift+Tab)'], ['/status', 'folder, model, mode, providers'], ['/cost', 'tokens used in this session'], ['/key', 'add an API key'], ['/max 1000000', 'output limit in tokens'], ['/computer', 'turn mouse/keyboard control on or off'], ['/skills', 'list skills'], ['/memory', 'show what is remembered'], ['/plugins', 'list, add <name> <command>, remove <name>'], ['/zip', 'save the project as a ZIP'], ['/clear', 'clear the screen'], ['/help', 'this list'], ['/exit', 'quit']];
 const SHORTCUTS = [['/', 'commands'], ['!', 'run a shell command, e.g. !git status'], ['@', 'file path, Tab completes'], ['Shift+Tab', 'switch permission mode'], ['Esc', 'stop the answer'], ['↑ ↓', 'earlier messages'], ['Ctrl+C ×2', 'quit']];
 const TOOL = { read_file: 'Read', write_file: 'Write', edit_file: 'Update', list_files: 'List', search: 'Search', run_command: 'Bash', open_path: 'Open', computer: 'Computer', remember: 'Remember' };
 const VERBS = ['Thinking', 'Pondering', 'Crafting', 'Brewing', 'Tinkering', 'Weaving', 'Computing', 'Assembling', 'Conjuring', 'Cooking'];
@@ -40,7 +41,7 @@ async function main() {
   const oneShot = flag('-p'); let mode = flag('--mode') || 'ask'; if (!MODES[mode]) throw new Error('Unknown mode: ' + mode); const folder = path.resolve(args[0] || process.cwd());
   if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error('No such folder: ' + folder);
   let cfg; try { cfg = loadEnv(); } catch (e) { out(R(e.message)); process.exitCode = 1; return; }
-  const { ctx, ready, close } = createApp(cfg); await ready; const { db, code, skills, memory, connections } = ctx; const u = (await db.get('SELECT id FROM users ORDER BY created_at LIMIT 1')).id;
+  const { app, ctx, ready, close } = createApp(cfg); await ready; const { db, code, skills, memory, connections } = ctx; const u = (await db.get('SELECT id FROM users ORDER BY created_at LIMIT 1')).id;
   let freeText = null; let project = null, modelKey = null, pc = false, ctl = null, waiting = null, selecting = null, atPrompt = false; const lines = []; const used = { input: 0, output: 0, turns: 0 };
   const isTTY = !!process.stdin.isTTY && tty;
 
@@ -63,11 +64,14 @@ async function main() {
   /** readline clears everything under the prompt when it redraws, so the line and hints are drawn again after each redraw. */
   const below = () => { if (!atPrompt) return; process.stdout.write('\x1b7\x1b[1B\r\x1b[2K' + D('─'.repeat(W())) + '\x1b[1B\r\x1b[2K' + hint() + '\x1b8'); };
   const repaintHint = below;
+  /** When the window changes size, the old lines wrap: draw the input bar again at the new width. */
+  let drawnW = 0, rz = 0;
+  process.stdout.on('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!atPrompt || !isTTY) return; process.stdout.write('\x1b[2J\x1b[3J\x1b[H' + shown_.map((x) => x + '\n').join('') + D('─'.repeat(W())) + '\n'); drawnW = W(); rl.prompt(true); }, 150); });
   { const proto = Object.getPrototypeOf(Object.getPrototypeOf(rl)) || {}; const all = [rl, Object.getPrototypeOf(rl), proto]; let key = null; for (const o of all) for (const k of Object.getOwnPropertySymbols(o)) if (String(k) === 'Symbol(_refreshLine)' || String(k) === 'Symbol(kRefreshLine)') key = k;
     for (const k of [key, '_refreshLine'].filter(Boolean)) { const orig = rl[k]; if (typeof orig === 'function') Object.defineProperty(rl, k, { configurable: true, writable: true, value: function (...a) { const r = orig.apply(this, a); below(); return r; } }); } }
   async function input() {
     if (!isTTY) return ask(A('> '));
-    out(D('─'.repeat(W()))); process.stdout.write('\n' + D('─'.repeat(W())) + '\n' + hint() + '\x1b[2A\r');
+    process.stdout.write(D('─'.repeat(W())) + '\n'); drawnW = W(); process.stdout.write('\n' + D('─'.repeat(W())) + '\n' + hint() + '\x1b[2A\r');
     atPrompt = true; const p = ask(B('> ')); below(); const l = await p; atPrompt = false;
     if (l === null) return null;
     const rows = Math.max(1, Math.ceil((2 + vlen(l)) / (process.stdout.columns || 90)));
@@ -87,7 +91,7 @@ async function main() {
       let i = 0; const n = opts.length;
       const draw = (first) => { if (!first) process.stdout.write(`\x1b[${n}A`); opts.forEach((o, j) => process.stdout.write('\r\x1b[2K' + (j === i ? A(`  ❯ ${j + 1}. ${o}`) : `    ${D(j + 1 + '.')} ${o}`) + '\n')); };
       draw(true); const hist = rl.history; rl.history = []; const w = rl._writeToOutput; rl._writeToOutput = () => {};
-      const done = (k) => { selecting = null; rl.history = hist; rl._writeToOutput = w; rl.line = ''; rl.cursor = 0; i = k; draw(); res(k); };
+      const done = (k) => { selecting = null; rl.history = hist; rl._writeToOutput = w; rl.line = ''; rl.cursor = 0; i = k; draw(); opts.forEach((o, j) => shown_.push(j === i ? A(`  ❯ ${j + 1}. ${o}`) : `    ${D(j + 1 + '.')} ${o}`)); res(k); };
       selecting = (key, s) => { if (key.name === 'up') { i = (i + n - 1) % n; draw(); } else if (key.name === 'down' || key.name === 'tab') { i = (i + 1) % n; draw(); } else if (key.name === 'return' || key.name === 'enter') done(i); else if (key.name === 'escape') done(n - 1); else if (/^[1-9]$/.test(s || '') && +s <= n) done(+s - 1); };
     });
   }
@@ -163,7 +167,26 @@ async function main() {
     out(); out(D(' Tips for getting started:')); out();
     [`Ask MAXMIND to build, explain or fix code in this folder`, `Use ${A('@')} to point at a file, ${A('!')} to run a shell command`, `Press ${A('Shift+Tab')} to change what it may do without asking`, `Type ${A('/')} to see every command`].forEach((t, i) => out(D(` ${i + 1}. `) + t)); out();
   }
+  /** Phone remote: the same server, reachable on this Wi-Fi with a secret link, only while this terminal runs. */
+  let remoteSrv = null, remoteUrl = '';
+  async function remote(a) {
+    if (String(a || '').trim() === 'off') { if (!remoteSrv) return out(D('  Remote control is off.')); await new Promise((r) => remoteSrv.close(r)); remoteSrv = null; cfg.remoteToken = null; await ctx.auth.endRemote(); return out(G('  ✔ Remote control is off. The phone link no longer works.')); }
+    if (!remoteSrv) {
+      cfg.openAccess = false; cfg.remoteOnly = true; cfg.remoteToken = require('crypto').randomBytes(24).toString('hex');
+      remoteSrv = app.listen(Number(process.env.MAXMIND_REMOTE_PORT) || 0, '0.0.0.0'); await new Promise((r, j) => { remoteSrv.once('listening', r); remoteSrv.once('error', j); });
+      const ips = Object.values(require('os').networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address); const host = ips.find((x) => /^192\.168\./.test(x)) || ips.find((x) => /^(10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(x)) || ips[0] || '127.0.0.1';
+      remoteUrl = `http://${host}:${remoteSrv.address().port}/api/auth/remote?t=${cfg.remoteToken}&folder=${encodeURIComponent(project.root)}`;
+    }
+    out(' ' + B('Remote control') + D('  scan with your phone camera (same Wi-Fi)')); out();
+    if (tty) require('qrcode-terminal').generate(remoteUrl, { small: true }, (q) => q.split('\n').forEach((l) => out('   ' + l)));
+    out('  ' + C(remoteUrl)); out();
+    out(D('  On the phone you get this session in API Code: chat, files, approvals, ZIP.'));
+    out(Y('  Anyone with this link on your network can use this session. It stops when you close this terminal or type /remote off.'));
+  }
   const cmds = {
+    remote,
+    engines: async () => { spin.on('Looking for Ollama, LM Studio, Jan, llama.cpp'); const l = await ctx.engines.list(u); spin.off(); if (!l.length) return out(D('  None running here. Start Ollama or LM Studio, then try again.')); const k = await pick('Found on this computer', l.map((e) => `${e.name}  ${D(e.models.length + ' models')}${e.connected ? G('  connected') : ''}`)); if (k === null) return; spin.on('Connecting ' + l[k].name); try { const r = await ctx.engines.connect(u, l[k].id); spin.off(); out(G(`  ✔ ${r.name}: ${r.models} models ready. Pick one with /model.`)); } finally { spin.off(); } },
+    init: () => work('Look through this project (list_files, read the important files) and write MAXMIND.md in the project root with: what the project is, how to install, run and test it, the folder structure, and the conventions to follow. Keep it short and factual. If MAXMIND.md exists, improve it instead.'),
     help: () => { out(' ' + B('Commands')); HELP.forEach(([a, b]) => out('  ' + A(a.padEnd(18)) + D(b))); out(); out(' ' + B('Shortcuts')); SHORTCUTS.forEach(([a, b]) => out('  ' + A(a.padEnd(18)) + D(b))); },
     clear: async () => { process.stdout.write('\x1b[2J\x1b[3J\x1b[H'); await welcome(); },
     cd: async (a) => { if (!a) return out(D('  ' + project.root)); const f = path.resolve(project.root, a.replace(/^["']|["']$/g, '')); if (!fs.existsSync(f) || !fs.statSync(f).isDirectory()) throw new Error('No such folder: ' + f); await openFolder(f); out(G('  ✔ Now working in ') + project.root); },

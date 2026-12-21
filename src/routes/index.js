@@ -30,12 +30,17 @@ function buildRoutes(ctx) {
   r.get('/preview/:token/*', previewRoute(code));
 
   // ---- auth
+  r.get('/auth/remote', wrap(async (req, res) => {
+    const out = await auth.remoteLogin(req.query.t, req.ip); if (!out) return res.status(403).send('This link has expired. Type /remote in MAXMIND Code for a new one.');
+    res.setHeader('Set-Cookie', out.cookie); const f = typeof req.query.folder === 'string' && req.query.folder.length < 500 ? req.query.folder : ''; res.redirect(302, f ? '/#/code?folder=' + encodeURIComponent(f) : '/#/code');
+  }));
   r.get('/auth/desktop', wrap(async (req, res) => {
     const a = (req.socket.remoteAddress || '').replace('::ffff:', ''); const out = (a === '127.0.0.1' || a === '::1') && await auth.desktopLogin(req.query.t, req.ip);
     if (!out) return res.status(403).send('Open MAXMIND from its app icon.'); res.setHeader('Set-Cookie', out.cookie);
     const f = typeof req.query.folder === 'string' && req.query.folder.length < 500 ? req.query.folder : ''; res.redirect(302, f ? '/#/code?folder=' + encodeURIComponent(f) : '/#/chat');
   }));
   r.post('/auth/login', limiter({ windowMs: 60000, max: 20, message: 'Too many login attempts.' }), wrap(async (req, res) => {
+    if (cfg.remoteOnly) return res.status(403).json({ error: { code: 'REMOTE_LINK_ONLY', message: 'Use the link from MAXMIND Code.' } });
     const out = await auth.login(str(req.body.username), str(req.body.password, 200), req.ip, req.headers['user-agent']);
     if (out.error === 'RATE_LIMITED') return res.status(429).json({ error: { code: 'RATE_LIMITED', message: `Too many failed attempts. Try again in ${out.retryAfterSec}s.` } });
     if (out.error) return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid username or password.' } });

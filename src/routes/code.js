@@ -13,7 +13,7 @@ function previewRoute(code) {
     res.setHeader('Content-Type', m + (/text|json|svg/.test(m) ? '; charset=utf-8' : '')); res.send(b);
   });
 }
-function mountCode(api, { code, skills, github, localLLM, connections, cfg, db }) {
+function mountCode(api, { code, skills, github, localLLM, engines, connections, cfg, db }) {
   const { getSettings, setDevUnlocked } = require('../services/settings'); const { audit } = require('../services/audit');
   api.post('/dev/unlock', limiter({ windowMs: 10 * 60000, max: 8, message: 'Too many tries. Wait 10 minutes.' }), wrap(async (req, res) => {
     const ok = typeof req.body.code === 'string' && req.body.code.length === cfg.devCode.length && require('crypto').timingSafeEqual(Buffer.from(req.body.code), Buffer.from(cfg.devCode));
@@ -26,6 +26,9 @@ function mountCode(api, { code, skills, github, localLLM, connections, cfg, db }
   api.get('/local', wrap(async (req, res) => res.json(localLLM.status())));
   api.post('/local/install', loopback, wrap(async (req, res) => res.json(localLLM.install(str(req.body.size, 8)))));
   api.delete('/local/:size', loopback, wrap(async (req, res) => res.json(localLLM.remove(req.params.size))));
+  /** Ollama, LM Studio and others already running here: list them, connect one with all its models. */
+  api.get('/local/engines', loopback, wrap(async (req, res) => res.json({ engines: await engines.list(req.userId) })));
+  api.post('/local/engines/:id/connect', loopback, wrap(async (req, res) => res.json(await engines.connect(req.userId, req.params.id, req.ip))));
   /** After an install: (re)create the "Qwen2.5-Coder (offline)" connection with every installed size enabled. */
   api.post('/local/connect', loopback, wrap(async (req, res) => {
     for (const c of await connections.list(req.userId)) if (c.providerId === 'qwen-local') await connections.remove(req.userId, c.id, req.ip);

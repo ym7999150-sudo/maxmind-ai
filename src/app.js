@@ -30,7 +30,7 @@ function createApp(cfg) {
   ctx.localLLM = createLocalLLM(ctx); registerAdapter('qwen-local', ctx.localLLM.adapter); registry.register(ctx.localLLM.providerDef);
   ctx.auth = createAuth(ctx);
   ctx.connections = createConnections(ctx); ctx.chats = createChats(ctx); ctx.memory = createMemory(ctx); ctx.files = createFiles(ctx);
-  ctx.skills = createSkills(ctx); ctx.engine = createEngine(ctx); ctx.github = createGithub(ctx); ctx.code = createCode(ctx); ctx.insights = createInsights(ctx);
+  ctx.skills = createSkills(ctx); ctx.engine = createEngine(ctx); ctx.github = createGithub(ctx); ctx.engines = require('./services/engines').createEngines(ctx); ctx.code = createCode(ctx); ctx.insights = createInsights(ctx);
   const ready = db.ready.then(() => ctx.auth.seedDefaultUser());
   ready.catch((e) => console.error('[db] startup failed:', e && e.message));
 

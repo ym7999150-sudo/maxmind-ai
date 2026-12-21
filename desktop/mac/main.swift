@@ -15,7 +15,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func applicationDidFinishLaunching(_ n: Notification) {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         token = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined(); port = freePort()
-        makeWindow(); startServer()
+        makeWindow(); startServer(); installCommand()
+    }
+    /// Links the "maxmind" terminal command into a folder that is already on PATH and that this user can write to
+    /// (Homebrew's bin on most Macs). Nothing is changed when no such folder exists.
+    func installCommand() {
+        guard let src = Bundle.main.resourceURL?.appendingPathComponent("maxmind").path, FileManager.default.isExecutableFile(atPath: src) else { return }
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] where FileManager.default.isWritableFile(atPath: dir) {
+            let dst = dir + "/maxmind"
+            if let cur = try? FileManager.default.destinationOfSymbolicLink(atPath: dst), cur == src { return }
+            if FileManager.default.fileExists(atPath: dst) { if (try? FileManager.default.destinationOfSymbolicLink(atPath: dst)) == nil { return } ; try? FileManager.default.removeItem(atPath: dst) }
+            if (try? FileManager.default.createSymbolicLink(atPath: dst, withDestinationPath: src)) != nil { return }
+        }
     }
     func freePort() -> Int {
         let s = socket(AF_INET, SOCK_STREAM, 0); defer { Darwin.close(s) }
