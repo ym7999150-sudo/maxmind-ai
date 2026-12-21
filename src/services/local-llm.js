@@ -191,7 +191,7 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
   async function connectFor(connections, userId, ip, { force = false } = {}) {
     if (!available || !installed().length) return { ok: false, models: 0 };
     const mine = (await connections.list(userId)).filter((c) => c.providerId === KEY);
-    if (!force && mine.length && mine[0].stats && mine[0].stats.enabled >= installed().length + 1) return { ok: true, models: mine[0].stats.enabled, already: true };
+    if (!force && mine.length && mine[0].stats && mine[0].stats.enabled >= installed().length + 1) { if (connections.healConnection) await connections.healConnection(mine[0].id).catch(() => {}); return { ok: true, models: mine[0].stats.enabled, already: true }; }
     for (const c of mine) await connections.remove(userId, c.id, ip);
     const pv = await connections.preview(userId, { apiKey: KEY, providerId: KEY }); if (!pv.ok) return { ok: false, models: 0, error: pv.error };
     await connections.previewHealth(userId, pv.pendingId); await connections.save(userId, { pendingId: pv.pendingId, name: 'Qwen (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip });

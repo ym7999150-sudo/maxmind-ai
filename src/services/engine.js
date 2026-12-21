@@ -81,10 +81,12 @@ function createEngine(ctx) {
       if (usage && usage.mock) measured = false;
       if (measured && usage.input && !hasImages) learnRatio(cand.key, est, usage.input).catch(() => {});
       await db.run('INSERT INTO model_usage(id,user_id,model_pk,connection_id,chat_id,role,status,latency_ms,input_tokens,output_tokens,measured,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', db.id(), userId, cand.key, cand.connectionId, chatId, role, 'OK', latencyMs, usage.input, usage.output, measured ? 1 : 0, Date.now());
+      connections.markHealthy(cand.key).catch(() => {});
       return { content: out.content, usage, measured, latencyMs, finishReason: out.finishReason };
     } catch (e) {
       e.started = started; if (probing && e.kind === 'INVALID_REQUEST' && !started && fitMax(e.message, req.maxTokens)) throw e; // only our limit was wrong, the model is fine
-      const aborted = e instanceof ProviderError && e.kind === 'ABORTED';
+      // a request that was stopped (by the user, a closed page or a lost connection) says nothing about the model's health
+      const aborted = (e instanceof ProviderError && e.kind === 'ABORTED') || e.name === 'AbortError' || /operation was aborted|aborted/i.test(String(e.message)) || !!(signal && signal.aborted);
       const latencyMs = Date.now() - t0;
       if (!aborted) {
         await db.run('INSERT INTO model_usage(id,user_id,model_pk,connection_id,chat_id,role,status,latency_ms,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', db.id(), userId, cand.key, cand.connectionId, chatId, role, e.kind || 'ERROR', latencyMs, String(e.message).slice(0, 300), Date.now());

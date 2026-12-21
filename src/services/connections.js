@@ -260,6 +260,16 @@ function createConnections(ctx) {
   }
 
   /** Live signal from real traffic: keeps health honest between scheduled checks. */
+  /** A model that answered is healthy again (a single earlier failure must not shut it out for good). */
+  async function markHealthy(modelPk) {
+    if (!modelPk) return; const r = await db.run("UPDATE model_health SET state='HEALTHY', error=NULL, checked_at=? WHERE model_pk=? AND state<>'HEALTHY'", Date.now(), modelPk);
+    if (r && r.changes) { const m = await db.get('SELECT connection_id FROM ai_models WHERE id=?', modelPk); if (m) await recomputeProviderHealth(m.connection_id); }
+  }
+  /** Every model of a connection healthy again (used for the models on this computer, which a failed request cannot really break). */
+  async function healConnection(connectionId) {
+    await db.run("UPDATE model_health SET state='HEALTHY', error=NULL, checked_at=? WHERE model_pk IN (SELECT id FROM ai_models WHERE connection_id=?) AND state<>'HEALTHY'", Date.now(), connectionId);
+    await recomputeProviderHealth(connectionId);
+  }
   async function recordLive(modelPk, state, err) {
     if (!modelPk) return;
     if (state === HEALTH.HEALTHY) return; // success is recorded in model_usage; do not overwrite measured health latency
@@ -273,7 +283,7 @@ function createConnections(ctx) {
     for (const r of rows) { try { await testConnection(r.user_id, r.id, { onlyEnabled: true }); } catch { /* keep going */ } }
     return rows.length;
   }
-  return { preview, previewHealth, save, list, getConnection, listModels, getModel, loadCandidates, testConnection, replaceKey, rename, remove, setEnabled, updateProfile, recordLive, refreshStale,
+  return { preview, previewHealth, save, list, getConnection, listModels, getModel, loadCandidates, testConnection, replaceKey, rename, remove, setEnabled, updateProfile, recordLive, markHealthy, healConnection, refreshStale,
     credential, defFor, publicDef, DEFAULT_PROFILE, ROLES, recomputeProviderHealth, connOf };
 }
 module.exports = { createConnections, ROLES, DEFAULT_PROFILE };

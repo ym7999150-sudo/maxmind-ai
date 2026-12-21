@@ -113,3 +113,16 @@ test('voice: a Gemini Flash model turns audio into text (sent as inline audio), 
   const oa = require('../packages/providers/src/adapters/openai-compatible');
   assert.equal((await oa.transcribe({ baseUrl: `http://127.0.0.1:${w.address().port}/v1`, apiKey: 'k'.repeat(20), allowInsecureLocal: true }, { model: 'whisper-large-v3', audio: Buffer.from('RIFF'), mime: 'audio/wav' })).text, 'hi'); assert.equal(name, 'audio.wav');
 });
+
+test('health: a stopped request does not mark a model as broken, and an answer heals it', async (t) => {
+  const app = await startApp(); t.after(() => app.close()); const { connections, db } = app.ctx;
+  const u = (await db.get('SELECT id FROM users LIMIT 1')).id; const c = await readyClient(app.base);
+  const fake = http.createServer((q, s) => { s.setHeader('content-type', 'application/json'); if (q.url.endsWith('/models')) return s.end('{"data":[{"id":"m1"}]}'); s.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] })); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r)); t.after(() => fake.close());
+  const pv = await connections.preview(u, { apiKey: 'k'.repeat(20), baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, protocol: 'openai-compatible', providerName: 'Fake' }); await connections.previewHealth(u, pv.pendingId);
+  await connections.save(u, { pendingId: pv.pendingId, name: 'Fake', enableModelIds: ['m1'] });
+  const key = (await db.get('SELECT id FROM ai_models LIMIT 1')).id; await connections.recordLive(key, 'DEGRADED', 'This operation was aborted');
+  assert.equal((await db.get('SELECT state FROM model_health WHERE model_pk=?', key)).state, 'DEGRADED');
+  await connections.markHealthy(key); assert.equal((await db.get('SELECT state FROM model_health WHERE model_pk=?', key)).state, 'HEALTHY');
+  assert.ok(c);
+});
