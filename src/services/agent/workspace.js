@@ -4,7 +4,9 @@ const { MaxMindError } = require('@maxmind-ai/core');
 const bad = (m) => new MaxMindError('BAD_PATH', m, { status: 400 });
 const SKIP = new Set(['node_modules', '.git', '.next', 'dist', 'build', '__pycache__', '.venv', 'venv', '.cache']);
 const MAX_FILE = 2 * 1048576;
-function clean(p) {
+/** A full path that points inside the project folder is turned into a project path; anything outside is refused. */
+function clean(p, root) {
+  if (root && path.isAbsolute(String(p || '').trim())) { const rel = path.relative(root, path.resolve(String(p).trim())); if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) p = rel; }
   p = String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, ''); const n = path.posix.normalize(p);
   if (!p || n === '.' || n.startsWith('..') || n.startsWith('/') || /^[a-z]:/i.test(n) || n.includes('\0')) throw bad(`Path must stay inside the project: ${p}`);
   return n;
@@ -22,7 +24,7 @@ function dbWorkspace(db, projectId) {
 function dirWorkspace(root, kind) {
   root = path.resolve(root);
   async function full(p) {
-    const f = path.join(root, clean(p)); const base = await fsp.realpath(root); let q = f;
+    const f = path.join(root, clean(p, root)); const base = await fsp.realpath(root); let q = f;
     for (;;) { try { const r = await fsp.realpath(q); if (r !== base && !r.startsWith(base + path.sep)) throw bad('That path leaves the project folder.'); return f; } catch (e) { if (e.code !== 'ENOENT') throw e; q = path.dirname(q); } }
   }
   return { kind, root,

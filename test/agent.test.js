@@ -87,3 +87,10 @@ test('cloud mode: files live in the database and device tools are refused', asyn
   const c = await readyClient(app.base); await addConnection(c, p, { enable: ['coder-x'] }); const pr = (await c.post('/api/code/projects', {})).json; assert.equal(pr.kind, 'cloud'); assert.equal((await c.post('/api/code/projects', { folder: os.tmpdir() })).status, 403); assert.equal((await c.post('/api/code/plugins', { name: 'x', command: 'x' })).status, 403);
   const r = await work(c, pr.id, { text: 'go', mode: 'auto', computer: true }); assert.match(r.of('tool_done')[0].output, /Unknown tool/); assert.equal((await c.get(`/api/code/projects/${pr.id}/file?path=a.txt`)).json.content, 'hi\n');
 });
+
+test('workspace: a full path inside the project works; one outside is refused', async (t) => {
+  const fs = require('fs'); const os = require('os'); const path = require('path'); const { dirWorkspace } = require('../src/services/agent/workspace');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-ws-')); t.after(() => fs.rmSync(root, { recursive: true, force: true })); const ws = dirWorkspace(root, 'folder');
+  await ws.write(path.join(root, 'sub', 'a.txt'), 'hi'); assert.equal(fs.readFileSync(path.join(root, 'sub', 'a.txt'), 'utf8'), 'hi'); assert.equal(await ws.read(path.join(root, 'sub', 'a.txt')), 'hi');
+  await assert.rejects(ws.write(path.join(path.dirname(root), 'outside.txt'), 'x'), /inside the project/); await assert.rejects(ws.write(root, 'x'), /inside the project/);
+});

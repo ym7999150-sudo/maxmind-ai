@@ -19,7 +19,10 @@ The apps are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 
 ## What's new in v4 / الجديد
 - **API Code**: a coding agent on your own API models (like Claude Code). Private workspace or any folder on your computer, file tree, live preview, ZIP download, approvals (*ask / auto-edit / full auto*), commands, MCP **plugins**, **computer control** (screen, mouse, keyboard; Windows), and **GitHub** (link a token; the agent can create repos and push).
-- **Terminal**: `maxmind [folder]` (or `npm run code`) — same models, skills and memory, slash commands (`/` opens the list).
+- **Terminal (MAXMIND Code)**: a coding agent you talk to in any terminal, like Claude Code. Run `maxmind` in a folder (or `maxmind D:\work\site`) and it reads, writes and runs things there, asking first.
+  - Install: the Windows `maxmind-terminal-windows-x64.exe`, the Linux/Kali `.deb` (`maxmind` command), or from this repo: `npm install` then `npm link` (adds `maxmind` on Windows, macOS and Linux).
+  - Inside: type normally to ask; `/` commands (`/cd`, `/model`, `/status`, `/resume`, `/key`, `/zip`…), `!git status` runs a shell command, `@src/app.js` points at a file (Tab completes), Shift+Tab switches ask → accept edits → auto, Esc stops the answer.
+  - One task and exit: `maxmind -p "add a README" --mode edits`.
 - **Output limit up to 1,000,000 tokens** (slider in the composer). If a model's own limit is smaller, the answer is continued automatically.
 - **Skills** every model can use (write them or import `SKILL.md`), plus a skill each chat learns by itself so it remembers when you come back.
 - **Memory**: "احفظ ان اسمي …" / "remember that …" saves to the Memory page.
