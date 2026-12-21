@@ -8,51 +8,36 @@ import { t } from './i18n.js';
  * Click it for a tip. Hide it from its × (bring it back from the command palette: "Show Maxi").
  */
 const KEY = 'mm_pet', POS = 'mm_pet_x';
-const OWL = `
-<svg viewBox="0 0 120 124" class="maxi-svg" aria-hidden="true">
-  <defs>
-    <radialGradient id="mxBody" cx=".34" cy=".26" r=".9"><stop offset="0" stop-color="#b3a6ff"/><stop offset=".38" stop-color="#8573f5"/><stop offset=".78" stop-color="#5b48d8"/><stop offset="1" stop-color="#3d2ca8"/></radialGradient>
-    <radialGradient id="mxFace" cx=".5" cy=".3" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e2dafe"/></radialGradient>
-    <radialGradient id="mxIris" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#7ff3ff"/><stop offset=".55" stop-color="#18b4d6"/><stop offset="1" stop-color="#0e5b78"/></radialGradient>
-    <linearGradient id="mxBeak" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
-    <linearGradient id="mxWing" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a67ee"/><stop offset="1" stop-color="#3a2a9e"/></linearGradient>
-    <radialGradient id="mxBelly" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#f7f5ff"/><stop offset="1" stop-color="#d9d0fd"/></radialGradient>
-    <radialGradient id="mxShade" cx=".5" cy="1" r=".7"><stop offset="0" stop-color="#1e1166" stop-opacity=".45"/><stop offset="1" stop-color="#1e1166" stop-opacity="0"/></radialGradient>
-    <radialGradient id="mxGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a5f3fc" stop-opacity=".9"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
-  </defs>
-  <g class="mx-all">
-    <g class="mx-feet" fill="#f59e0b"><circle cx="46" cy="116.5" r="3.2"/><circle cx="51.5" cy="118" r="3.2"/><circle cx="57" cy="116.5" r="3.2"/><circle cx="63" cy="116.5" r="3.2"/><circle cx="68.5" cy="118" r="3.2"/><circle cx="74" cy="116.5" r="3.2"/></g>
-    <g class="mx-body">
-      <path d="M60 18 C50 18 42 21 36.5 27 C31 19 23 13.5 17 11 C18.5 20 21 30 25.5 38.5 C20 48 18 60 18 72 C18 98 36 116 60 116 C84 116 102 98 102 72 C102 60 100 48 94.5 38.5 C99 30 101.5 20 103 11 C97 13.5 89 19 83.5 27 C78 21 70 18 60 18 Z" fill="url(#mxBody)" stroke="#2a1a8c" stroke-opacity=".35" stroke-width="1.4"/>
-      <path d="M60 18 C50 18 42 21 36.5 27 C31 19 23 13.5 17 11 C18.5 20 21 30 25.5 38.5 C20 48 18 60 18 72 C18 98 36 116 60 116 C84 116 102 98 102 72 C102 60 100 48 94.5 38.5 C99 30 101.5 20 103 11 C97 13.5 89 19 83.5 27 C78 21 70 18 60 18 Z" fill="url(#mxShade)"/>
-      <ellipse cx="42" cy="34" rx="15" ry="9" fill="#fff" opacity=".16" transform="rotate(-20 42 34)"/>
-      <ellipse cx="60" cy="93" rx="25" ry="21" fill="url(#mxBelly)"/>
-      <path d="M41 86 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 M45.5 95 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 M50 104 q5 4.5 10 0 q5 4.5 10 0" fill="none" stroke="#b9a9fb" stroke-width="1.5" stroke-linecap="round" opacity=".85"/>
-      <path d="M60 42 C51 31 31 32 26.5 47 C22 63 33.5 76 47.5 76 C53.5 76 57.5 73 60 69.5 C62.5 73 66.5 76 72.5 76 C86.5 76 98 63 93.5 47 C89 32 69 31 60 42 Z" fill="url(#mxFace)"/>
-      <circle cx="44.5" cy="55" r="13" fill="#fff" stroke="#2e1065" stroke-opacity=".22" stroke-width="1.2"/><circle cx="75.5" cy="55" r="13" fill="#fff" stroke="#2e1065" stroke-opacity=".22" stroke-width="1.2"/>
-      <g class="mx-eyes"><g class="mx-pupil">
-        <circle cx="44.5" cy="56" r="9" fill="url(#mxIris)"/><circle cx="75.5" cy="56" r="9" fill="url(#mxIris)"/>
-        <circle cx="44.5" cy="56.5" r="4.6" fill="#0b1026"/><circle cx="75.5" cy="56.5" r="4.6" fill="#0b1026"/>
-        <circle cx="41.4" cy="52.6" r="2.7" fill="#fff"/><circle cx="72.4" cy="52.6" r="2.7" fill="#fff"/>
-        <circle cx="47.6" cy="59.6" r="1.2" fill="#fff" opacity=".85"/><circle cx="78.6" cy="59.6" r="1.2" fill="#fff" opacity=".85"/>
-      </g></g>
-      <g class="mx-lids"><ellipse cx="44.5" cy="55" rx="13.6" ry="13.6" fill="#8b7cf6"/><ellipse cx="75.5" cy="55" rx="13.6" ry="13.6" fill="#8b7cf6"/></g>
-      <path d="M35 41 Q44.5 37 54 41 M66 41 Q75.5 37 85 41" fill="none" stroke="#6d5ae6" stroke-width="1.8" stroke-linecap="round" opacity=".35"/>
-      <path d="M60 63 C56.2 63 55.4 66.8 57 70 L60 75.5 L63 70 C64.6 66.8 63.8 63 60 63 Z" fill="url(#mxBeak)" stroke="#c2410c" stroke-opacity=".35" stroke-width=".8"/>
-      <ellipse cx="32.5" cy="68" rx="5.5" ry="3.4" fill="#f472b6" opacity=".38"/><ellipse cx="87.5" cy="68" rx="5.5" ry="3.4" fill="#f472b6" opacity=".38"/>
-      <circle cx="60" cy="27" r="7" fill="url(#mxGlow)"/><path d="M60 21.5 L61.4 25.6 L65.5 27 L61.4 28.4 L60 32.5 L58.6 28.4 L54.5 27 L58.6 25.6 Z" fill="#ecfeff"/>
-    </g>
-    <g class="mx-wing mx-wl"><path d="M22 64 C11 74 12.5 95 27 104 C31.5 95 33.5 82 31 70 C29 66 25.5 63.5 22 64 Z" fill="url(#mxWing)"/><path d="M18 80 q5 3 9 0 M19.5 89 q4.5 3 8.5 0" stroke="#a99bff" stroke-width="1.3" fill="none" opacity=".6" stroke-linecap="round"/></g>
-    <g class="mx-wing mx-wr"><path d="M98 64 C109 74 107.5 95 93 104 C88.5 95 86.5 82 89 70 C91 66 94.5 63.5 98 64 Z" fill="url(#mxWing)"/><path d="M102 80 q-5 3 -9 0 M100.5 89 q-4.5 3 -8.5 0" stroke="#a99bff" stroke-width="1.3" fill="none" opacity=".6" stroke-linecap="round"/></g>
-  </g>
-</svg>`;
-const CHUTE = `
-<svg viewBox="0 0 160 110" class="maxi-chute" aria-hidden="true">
-  <defs><linearGradient id="mxC1" x1="0" x2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset=".5" stop-color="#22d3ee"/><stop offset="1" stop-color="#f472b6"/></linearGradient></defs>
-  <path d="M8 46 Q80 -26 152 46 Q134 36 116 46 Q98 36 80 46 Q62 36 44 46 Q26 36 8 46 Z" fill="url(#mxC1)"/>
-  <path d="M44 46 Q62 0 80 -2 M116 46 Q98 0 80 -2" stroke="#fff" stroke-opacity=".35" stroke-width="2" fill="none"/>
-  <path d="M10 46 L62 104 M44 46 L66 104 M80 46 L80 104 M116 46 L94 104 M150 46 L98 104" stroke="#c4b5fd" stroke-width="1.2" opacity=".8"/>
-</svg>`;
+/* Maxi in pixel art: one character per pixel.
+   B body  F face  E eye  W eye shine  K beak  P cheek  L belly  T tuft  S star  w wing  f foot  . empty */
+const GRID = [
+  '...TT......TT...',
+  '...TBB.SS.BBT...',
+  '..BBBBBBBBBBBB..',
+  '.BBFFFFFFFFFFBB.',
+  '.BFFWEFFFFWEFFB.',
+  '.BFFEEFFFFEEFFB.',
+  'wBPFFFFKKFFFFPBw',
+  'wBBBFFFKKFFFBBBw',
+  'wBBBBLLLLLLBBBBw',
+  'wBBBLLBLLBLLBBBw',
+  '.BBBLLLLLLLLBBB.',
+  '..BBBBBBBBBBBB..',
+  '....ff....ff....'
+];
+const PAL = { B: '#7c6cf2', F: '#efeaff', E: '#14112b', W: '#ffffff', K: '#f59e0b', P: '#f9a8d4', L: '#c9bcff', T: '#22d3ee', S: '#a5f3fc', w: '#5546cf', f: '#f59e0b' };
+const PX = 7.5, OY = 124 - GRID.length * PX - 1;
+function pixels(test) { let out = ''; GRID.forEach((row, y) => [...row].forEach((ch, x) => { if (test(ch, x)) out += `<rect x="${x * PX}" y="${(OY + y * PX).toFixed(1)}" width="${PX + 0.4}" height="${PX + 0.4}" fill="${PAL[ch]}"/>`; })); return out; }
+const OWL = `<svg viewBox="0 0 120 124" class="maxi-svg pixel" shape-rendering="crispEdges" aria-hidden="true"><g class="mx-all">
+  <g class="mx-feet">${pixels((c) => c === 'f')}</g>
+  <g class="mx-body">${pixels((c) => 'BFKPLTS'.includes(c))}
+    <g class="mx-eyes"><g class="mx-pupil">${pixels((c) => c === 'E' || c === 'W')}</g></g>
+    <g class="mx-lids"><rect x="${3 * PX}" y="${OY + 4 * PX}" width="${3 * PX + 0.4}" height="${2 * PX + 0.4}" fill="${PAL.F}"/><rect x="${9 * PX}" y="${OY + 4 * PX}" width="${3 * PX + 0.4}" height="${2 * PX + 0.4}" fill="${PAL.F}"/></g></g>
+  <g class="mx-wing mx-wl">${pixels((c, x) => c === 'w' && x < 8)}</g>
+  <g class="mx-wing mx-wr">${pixels((c, x) => c === 'w' && x > 8)}</g>
+</g></svg>`
+const CG = ['.......CCCCCC.......', '....CCMMCCCCMMCC....', '..CCMMMMCCCCMMMMCC..', '.CCCMMMMCCCCMMMMCCC.', 'CCCCCCCCCCCCCCCCCCCC', '.s......s..s......s.', '..s......ss......s..', '...s.....ss.....s...'];
+const CHUTE = `<svg viewBox="0 0 150 60" class="maxi-chute" shape-rendering="crispEdges" aria-hidden="true">${CG.map((row, y) => [...row].map((ch, x) => ch === '.' ? '' : `<rect x="${x * 7.5}" y="${y * 7.5}" width="${ch === 's' ? 2.5 : 7.9}" height="7.9" fill="${{ C: '#22d3ee', M: '#f472b6', s: '#c4b5fd' }[ch]}"${ch === 's' ? ' transform="translate(2.5 0)"' : ''}/>`).join('')).join('')}</svg>`
 
 export function initPet() {
   if (document.querySelector('.maxi') || localStorage.getItem(KEY) === 'off') return;

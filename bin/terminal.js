@@ -20,6 +20,20 @@ const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, ''); const vlen = (s) 
 const pad = (s, n) => s + ' '.repeat(Math.max(0, n - vlen(s)));
 const grad = (str, shift = 0) => { if (!tty) return str; const st = [[167, 139, 250], [34, 211, 238], [244, 114, 182]]; const n = str.length; return [...str].map((ch, i) => { const x = ((i / Math.max(1, n - 1)) + shift) % 1 * 2; const k = Math.min(1, Math.floor(x)); const t = x - k; const [p, q] = [st[k], st[k + 1]]; const c3 = p.map((v, j) => Math.round(v + (q[j] - v) * t)); return ch === ' ' ? ch : `\x1b[38;2;${c3.join(';')}m${ch}`; }).join('') + '\x1b[0m'; };
 const ART = ['███╗   ███╗ █████╗ ██╗  ██╗███╗   ███╗██╗███╗   ██╗██████╗ ', '████╗ ████║██╔══██╗╚██╗██╔╝████╗ ████║██║████╗  ██║██╔══██╗', '██╔████╔██║███████║ ╚███╔╝ ██╔████╔██║██║██╔██╗ ██║██║  ██║', '██║╚██╔╝██║██╔══██║ ██╔██╗ ██║╚██╔╝██║██║██║╚██╗██║██║  ██║', '██║ ╚═╝ ██║██║  ██║██╔╝ ██╗██║ ╚═╝ ██║██║██║ ╚████║██████╔╝', '╚═╝     ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝╚═╝╚═╝  ╚═══╝╚═════╝ '];
+/** Maxi in pixel art, drawn with half blocks: each character cell holds two pixels (top colour, bottom colour). Same grid as public/js/pet.js. */
+const OWL_GRID = ['...TT......TT...', '...TBB.SS.BBT...', '..BBBBBBBBBBBB..', '.BBFFFFFFFFFFBB.', '.BFFWEFFFFWEFFB.', '.BFFEEFFFFEEFFB.', 'wBPFFFFKKFFFFPBw', 'wBBBFFFKKFFFBBBw', 'wBBBBLLLLLLBBBBw', 'wBBBLLBLLBLLBBBw', '.BBBLLLLLLLLBBB.', '..BBBBBBBBBBBB..', '....ff....ff....', '................'];
+const OWL_PAL = { B: [124, 108, 242], F: [239, 234, 255], E: [20, 17, 43], W: [255, 255, 255], K: [245, 158, 11], P: [249, 168, 212], L: [201, 188, 255], T: [34, 211, 238], S: [165, 243, 252], w: [85, 70, 207], f: [245, 158, 11] };
+function pixelOwl() {
+  if (!tty) return [' ,_, ', '(O,O)', '/)  )', ' " " '];
+  const out = [];
+  for (let y = 0; y < OWL_GRID.length; y += 2) {
+    let line = '';
+    for (let x = 0; x < 16; x++) { const a = OWL_PAL[OWL_GRID[y][x]], b = OWL_PAL[(OWL_GRID[y + 1] || '')[x]];
+      line += a && b ? `\x1b[38;2;${a.join(';')}m\x1b[48;2;${b.join(';')}m▀` : a ? `\x1b[38;2;${a.join(';')}m\x1b[49m▀` : b ? `\x1b[38;2;${b.join(';')}m\x1b[49m▄` : '\x1b[0m '; }
+    out.push(line + '\x1b[0m');
+  }
+  return out;
+}
 /** A rounded box, like the welcome card. */
 function box(lines, color = A, width = Math.min(W(), 72)) {
   const inner = width - 4; out(color('╭' + '─'.repeat(width - 2) + '╮'));
@@ -163,8 +177,8 @@ async function main() {
     const m = (await models())[0]; out();
     if (W() >= 66 && tty) ART.forEach((l, i) => out('  ' + grad(l, i * 0.04))); else out('  ' + grad('M A X M I N D'));
     out();
-    const ow = [C(' ,_, '), A('(') + Y('O,O') + A(')'), A('/)  )'), Y(' " " ')];
-    box([`${ow[0]}   ${P('✻')} Welcome to ${B('MAXMIND Code')}${D('  v' + VERSION)}`, `${ow[1]}   ${D('Maxi here. /help for help, ? for shortcuts')}`, ow[2], ow[3], `  ${D('cwd:')}   ${project.root}`, `  ${D('model:')} ${m ? C(m.modelId) : Y('none yet: /key, or Qwen from the app')}`, `  ${D('mode:')}  ${mode} ${D('· ' + MODES[mode])}`]);
+    const ow = pixelOwl(); const side = [`${P('✻')} Welcome to ${B('MAXMIND Code')}${D('  v' + VERSION)}`, '', D('Maxi here. /help for help, ? for shortcuts'), '', '', '', ''];
+    box([...ow.map((l, i) => `${l}   ${side[i] || ''}`), `  ${D('cwd:')}   ${project.root}`, `  ${D('model:')} ${m ? C(m.modelId) : Y('none yet: /key, or Qwen from the app')}`, `  ${D('mode:')}  ${mode} ${D('· ' + MODES[mode])}`]);
     out(); out(D(' Tips for getting started:')); out();
     [`Ask MAXMIND to build, explain or fix code in this folder`, `Use ${A('@')} to point at a file, ${A('!')} to run a shell command`, `Press ${A('Shift+Tab')} to change what it may do without asking`, `Type ${A('/')} to see every command`].forEach((t, i) => out(D(` ${i + 1}. `) + t)); out();
   }

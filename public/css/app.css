@@ -1196,8 +1196,8 @@ h1,h2,.page-title{letter-spacing:-.02em}
 .maxi-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px 10px rgba(40, 20, 120, .35)); }
 .maxi .mx-all { transform-origin: 60px 118px; animation: mx-breathe 3.2s ease-in-out infinite; }
 @keyframes mx-breathe { 50% { transform: scale(1.03, .97); } }
-.maxi .mx-lids ellipse { transform-box: fill-box; transform-origin: center top; transform: scaleY(0); transition: transform .08s; }
-.maxi.blink .mx-lids ellipse { transform: scaleY(1); }
+.maxi .mx-lids > * { transform-box: fill-box; transform-origin: center top; transform: scaleY(0); transition: transform .08s; }
+.maxi.blink .mx-lids > * { transform: scaleY(1); }
 .maxi .mx-pupil { transition: transform .12s ease-out; }
 .maxi .mx-wing { transform-box: fill-box; } .maxi .mx-wl { transform-origin: 90% 20%; } .maxi .mx-wr { transform-origin: 10% 20%; }
 .maxi[data-state=held] .mx-wl, .maxi[data-state=fall] .mx-wl { animation: mx-flap-l .16s ease-in-out infinite alternate; } .maxi[data-state=held] .mx-wr, .maxi[data-state=fall] .mx-wr { animation: mx-flap-r .16s ease-in-out infinite alternate; }
@@ -1234,3 +1234,16 @@ body::before { content: ''; position: fixed; inset: 0; z-index: 0; pointer-event
 
 .ob-skip { margin-inline-start: 10px; padding: 4px 10px; font-size: 12.5px; color: var(--muted); } .ob-skip:hover { color: var(--fg, inherit); } [dir=rtl] .ob-skip svg { transform: scaleX(-1); }
 .ob-top { padding-inline-end: 0; }
+
+/* Maxi in pixel art: moves in steps, like a sprite */
+.maxi-svg.pixel { filter: drop-shadow(0 4px 0 rgba(20, 10, 70, .35)); image-rendering: pixelated; }
+.maxi .maxi-svg.pixel .mx-all { animation: mx-bob 1.1s steps(2, jump-none) infinite; transform-origin: 60px 120px; }
+@keyframes mx-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.maxi .maxi-svg.pixel .mx-pupil { transition: transform .08s steps(2); }
+.maxi[data-state=held] .maxi-svg.pixel .mx-wl, .maxi[data-state=fall] .maxi-svg.pixel .mx-wl, .maxi[data-state=think] .maxi-svg.pixel .mx-wl { animation: mx-px-l .18s steps(1) infinite alternate; }
+.maxi[data-state=held] .maxi-svg.pixel .mx-wr, .maxi[data-state=fall] .maxi-svg.pixel .mx-wr, .maxi[data-state=think] .maxi-svg.pixel .mx-wr { animation: mx-px-r .18s steps(1) infinite alternate; }
+@keyframes mx-px-l { to { transform: translate(-4px, -7.5px); } } @keyframes mx-px-r { to { transform: translate(4px, -7.5px); } }
+.maxi.hop .maxi-svg.pixel .mx-all { animation: mx-px-hop .5s steps(4) , mx-bob 1.1s steps(2, jump-none) .5s infinite; }
+@keyframes mx-px-hop { 0% { transform: none; } 40% { transform: translateY(-15px); } 70% { transform: translateY(-7px); } 100% { transform: none; } }
+.maxi-chute { image-rendering: pixelated; }
+.maxi-chute:has(~ .maxi-svg.pixel) { bottom: 82%; width: 170px; margin-left: -85px; }
