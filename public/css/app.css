@@ -1228,8 +1228,6 @@ h1,h2,.page-title{letter-spacing:-.02em}
 .dl-files .btn { min-width: 0; } .dl-files .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ===== 21. Depth: fine grain and softer light, so surfaces feel like material, not flat color ===== */
-body::before { content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .035; mix-blend-mode: overlay; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
-:root[data-theme=light] body::before, html.light body::before { opacity: .025; mix-blend-mode: multiply; }
 .card, .dl-card, .lm-card, .msg .bubble { box-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 1px 2px rgba(0, 0, 0, .18), 0 8px 24px -12px rgba(0, 0, 0, .35); }
 
 .ob-skip { margin-inline-start: 10px; padding: 4px 10px; font-size: 12.5px; color: var(--muted); } .ob-skip:hover { color: var(--fg, inherit); } [dir=rtl] .ob-skip svg { transform: scaleX(-1); }
@@ -1247,3 +1245,17 @@ body::before { content: ''; position: fixed; inset: 0; z-index: 0; pointer-event
 @keyframes mx-px-hop { 0% { transform: none; } 40% { transform: translateY(-15px); } 70% { transform: translateY(-7px); } 100% { transform: none; } }
 .maxi-chute { image-rendering: pixelated; }
 .maxi-chute:has(~ .maxi-svg.pixel) { bottom: 82%; width: 170px; margin-left: -85px; }
+
+/* file cards in chat (Word / Excel / PDF made from the answer) */
+.filecard { display: flex; align-items: center; gap: 12px; margin: 10px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel2); max-width: 520px; }
+.fc-ico { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font: 800 13px var(--font); color: #fff; flex: none; }
+.filecard[data-kind=docx] .fc-ico { background: linear-gradient(135deg, #3b82f6, #1d4ed8); } .filecard[data-kind=xlsx] .fc-ico { background: linear-gradient(135deg, #22c55e, #15803d); } .filecard[data-kind=pdf] .fc-ico { background: linear-gradient(135deg, #f87171, #b91c1c); font-size: 11px; }
+.fc-txt { display: grid; gap: 2px; flex: 1; min-width: 0; } .fc-txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fc-txt small { color: var(--muted); font-size: 12px; }
+
+/* Local Coder */
+.coder-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; font: 600 12.5px var(--font); color: #0f172a; background: linear-gradient(135deg, #5eead4, #22d3ee); white-space: nowrap; }
+.coder-tag small { font-weight: 500; opacity: .75; }
+.coder-empty { display: grid; place-items: center; min-height: 70vh; }
+.coder-hero { max-width: 560px; text-align: center; display: grid; justify-items: center; gap: 12px; }
+.coder-badge { width: 76px; height: 76px; border-radius: 22px; display: grid; place-items: center; color: #0f172a; background: linear-gradient(135deg, #5eead4, #22d3ee); box-shadow: 0 16px 40px rgba(34, 211, 238, .3); }
+.coder-points { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; text-align: start; } .coder-points li { display: flex; gap: 8px; align-items: center; color: var(--muted); } .coder-points svg { color: var(--ok); flex: none; }

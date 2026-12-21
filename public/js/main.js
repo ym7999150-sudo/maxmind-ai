@@ -20,9 +20,9 @@ import { icon, wordmark, brandMark } from './icons.js';
 
 const root = $('#root');
 const GROUPS = [
-  ['workspace', [['chat', 'chat'], ['code', 'terminal', true], ['memory', 'brain'], ['skills', 'wand', true]]],
-  ['ai', [['providers', 'plug'], ['models', 'blocks'], ['local', 'cpu', true], ['team', 'team'], ['train', 'terminal']]],
-  ['insights', [['savings', 'leaf', true], ['monitor', 'activity'], ['map', 'network']]],
+  ['workspace', [['chat', 'chat'], ['code', 'terminal'], ['coder', 'sparkles', true], ['memory', 'brain'], ['skills', 'wand']]],
+  ['ai', [['providers', 'plug'], ['models', 'blocks'], ['local', 'cpu'], ['team', 'team'], ['train', 'terminal']]],
+  ['insights', [['savings', 'leaf'], ['monitor', 'activity'], ['map', 'network']]],
   ['system', [['settings', 'gear'], ['download', 'download']]]
 ];
 const VIEWS = GROUPS.flatMap(([, items]) => items.map(([id]) => id));
@@ -202,7 +202,7 @@ async function show(view, preset) {
   document.querySelectorAll('.nav-item').forEach((b) => { if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.title = (view === 'chat' ? '' : t('nav.' + view) + ' · ') + 'MAXMIND AI';
   paintChatTitle(); clear(content); content.style.padding = ''; content.scrollTop = 0;
-  const r = { local: () => renderLocal(content), download: () => renderDownload(content), code: () => renderCode(content), skills: () => renderSkills(content), chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
+  const r = { local: () => renderLocal(content), download: () => renderDownload(content), code: () => renderCode(content), coder: () => renderCode(content, { coder: true }), skills: () => renderSkills(content), chat: () => renderChat(content), providers: () => renderProviders(content), models: () => renderModels(content, preset), team: () => renderTeam(content), map: () => renderMap(content), monitor: () => renderMonitor(content), memory: () => renderMemory(content), train: () => renderTrain(content), settings: () => renderSettings(content, { rerender: shell }), savings: () => renderSavings(content) }[view];
   await r(); if (view === 'chat') paintChatTitle();
 }
 

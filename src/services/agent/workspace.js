@@ -11,13 +11,14 @@ function clean(p, root) {
   if (!p || n === '.' || n.startsWith('..') || n.startsWith('/') || /^[a-z]:/i.test(n) || n.includes('\0')) throw bad(`Path must stay inside the project: ${p}`);
   return n;
 }
-/** Private workspace stored in the database (cloud). */
+/** Private workspace stored in the database (cloud). Binary files (Word, Excel, PDF) are kept as base64 behind a marker. */
+const B64 = '\u0000B64\u0000';
 function dbWorkspace(db, projectId) {
   return { kind: 'cloud', root: null,
     list: async () => (await db.all('SELECT path, LENGTH(content) size FROM code_files WHERE project_id=? ORDER BY path', projectId)).map((r) => ({ path: r.path, size: r.size })),
-    read: async (p) => { const r = await db.get('SELECT content FROM code_files WHERE project_id=? AND path=?', projectId, clean(p)); if (!r) throw bad(`File not found: ${p}`); return r.content; },
-    raw: async function (p) { return Buffer.from(await this.read(p)); },
-    write: async (p, c) => { if (c.length > MAX_FILE) throw bad('File is larger than 2 MB.'); await db.run('INSERT INTO code_files(project_id,path,content,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id,path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at', projectId, clean(p), c, Date.now()); },
+    read: async (p) => { const r = await db.get('SELECT content FROM code_files WHERE project_id=? AND path=?', projectId, clean(p)); if (!r) throw bad(`File not found: ${p}`); if (r.content.startsWith(B64)) throw bad('Binary file: cannot be read as text.'); return r.content; },
+    raw: async (p) => { const r = await db.get('SELECT content FROM code_files WHERE project_id=? AND path=?', projectId, clean(p)); if (!r) throw bad(`File not found: ${p}`); return r.content.startsWith(B64) ? Buffer.from(r.content.slice(B64.length), 'base64') : Buffer.from(r.content); },
+    write: async (p, c) => { if (c.length > MAX_FILE) throw bad('File is larger than 2 MB.'); if (Buffer.isBuffer(c) || c instanceof Uint8Array) c = B64 + Buffer.from(c).toString('base64'); await db.run('INSERT INTO code_files(project_id,path,content,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id,path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at', projectId, clean(p), c, Date.now()); },
     remove: async (p) => { p = clean(p); const a = await db.run('DELETE FROM code_files WHERE project_id=? AND (path=? OR substr(path,1,?)=?)', projectId, p, p.length + 1, p + '/'); if (!a.changes) throw bad(`File not found: ${p}`); } };
 }
 /** Real folder on this computer. Symlinks may not escape the root. */

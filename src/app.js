@@ -31,7 +31,8 @@ function createApp(cfg) {
   ctx.auth = createAuth(ctx);
   ctx.connections = createConnections(ctx); ctx.chats = createChats(ctx); ctx.memory = createMemory(ctx); ctx.files = createFiles(ctx);
   ctx.skills = createSkills(ctx); ctx.engine = createEngine(ctx); ctx.github = createGithub(ctx); ctx.engines = require('./services/engines').createEngines(ctx); ctx.whisper = require('./services/whisper').createWhisper(ctx); ctx.code = createCode(ctx); ctx.insights = createInsights(ctx);
-  const ready = db.ready.then(() => ctx.auth.seedDefaultUser());
+  const ready = db.ready.then(() => ctx.auth.seedDefaultUser()).then(async () => { // a model installed on this computer is always connected (also when the install finished on another page)
+    try { const u = await db.get('SELECT id FROM users ORDER BY created_at LIMIT 1'); if (u) await ctx.localLLM.connectFor(ctx.connections, u.id, 'startup'); } catch { /* not installed / cloud */ } });
   ready.catch((e) => console.error('[db] startup failed:', e && e.message));
 
   const app = express();

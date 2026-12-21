@@ -12,13 +12,14 @@ let S = { id: LS('project', null), mode: LS('mode', 'ask'), model: LS('model', n
 export const codeBusy = () => S.busy; export const stopCode = () => S.ctl && S.ctl.abort();
 const toolName = (n) => { const k = 'tool.' + n; return t(k) === k ? n.replace('__', ' · ') : t(k); };
 /** Prose of a reply without its tool tags. */
-const prose = (s) => s.replace(/<tool\s+name="[\s\S]*?<\/tool>/g, '').replace(/<tool[\s\S]*$/, '').trim();
+const prose = (s) => s.replace(/<tool\s+name="[\s\S]*?<\/tool>/g, '').replace(/<tool[\s\S]*$/, '').replace(/<\/?[a-z]{0,6}$/i, '').trim(); // also a half-written tag at the end
 const writing = (s) => { const a = s.lastIndexOf('<tool'); if (a < 0 || s.indexOf('</tool>', a) > 0) return null; const x = s.slice(a); return { name: (x.match(/name="([\w.:-]+)"/) || [])[1], path: (x.match(/<arg name="path">\s*([^<\n]+)/) || [])[1], lines: x.split('\n').length }; };
 
-export async function renderCode(root) {
-  const meta = state.meta || {}; const local = !!(meta.features && meta.features.localTools); const canPc = !!(meta.features && meta.features.computer);
+/** opts.coder: "Local Coder" — the same workspace, driven only by the free model on this computer (no internet, no key). */
+export async function renderCode(root, opts = {}) {
+  const coder = !!opts.coder; const meta = state.meta || {}; const local = !!(meta.features && meta.features.localTools); const canPc = !!(meta.features && meta.features.computer);
   let projects = [], models = [], project = null, openFile = null, view = 'files', box, log, side, input, send, bar;
-  try { [projects, models] = await Promise.all([GET('/code/projects').then((r) => r.projects), GET('/code/models').then((r) => r.models)]); } catch (e) { clear(root).append(emptyState(errMsg(e), null, { ico: 'alert' })); return; }
+  try { [projects, models] = await Promise.all([GET('/code/projects').then((r) => r.projects), GET('/code/models').then((r) => r.models)]); if (coder) { models = models.filter((m) => m.local); S.model = LS('coderModel', null); if (!models.some((m) => m.key === S.model)) S.model = (models.find((m) => /auto/.test(m.modelId)) || models[0] || {}).key || null; } else { S.model = LS('model', null); } } catch (e) { clear(root).append(emptyState(errMsg(e), null, { ico: 'alert' })); return; }
   const load = async (id) => { try { project = id ? await GET('/code/projects/' + id) : null; } catch (e) { toast(errMsg(e), 'err'); project = null; } S.id = project ? project.id : null; put('project', S.id); openFile = null; view = 'files'; paint(); };
   const create = guard(async (body = {}) => { const p = await POST('/code/projects', body); projects.unshift(p); await load(p.id); input && input.focus(); });
 
@@ -42,10 +43,16 @@ export async function renderCode(root) {
   }
   const zipIt = guard(async () => { await downloadAuthed(`/code/projects/${project.id}/zip`, 'project.zip'); });
 
+  if (coder && !models.length) {
+    clear(root).append(h('div', { class: 'page coder-empty' }, h('div', { class: 'coder-hero' }, h('div', { class: 'coder-badge' }, icon('cpu', { size: 30 })), h('h1', null, t('nav.coder')), h('p', { class: 'muted' }, t(meta.serverless ? 'coder.web' : 'coder.none')),
+      meta.serverless ? h('a', { class: 'btn primary', href: '#/download' }, icon('download', { size: 16 }), t('nav.download')) : h('a', { class: 'btn primary', href: '#/local' }, icon('download', { size: 16 }), t('coder.install')),
+      h('ul', { class: 'coder-points' }, ['coder.p1', 'coder.p2', 'coder.p3', 'coder.p4'].map((k) => h('li', null, icon('check', { size: 15 }), t(k)))))));
+    return;
+  }
   function paint() {
-    const sel = h('select', { 'aria-label': t('models.model'), onchange: () => { S.model = sel.value || null; put('model', S.model); } }, h('option', { value: '' }, t('code.autoModel')), models.map((m) => h('option', { value: m.key, selected: m.key === S.model }, m.modelId)));
+    const sel = h('select', { 'aria-label': t('models.model'), onchange: () => { S.model = sel.value || null; put(coder ? 'coderModel' : 'model', S.model); } }, coder ? null : h('option', { value: '' }, t('code.autoModel')), models.map((m) => h('option', { value: m.key, selected: m.key === S.model }, m.modelId)));
     const modeBtn = menuButton([icon(MODE_ICO[S.mode], { size: 15 }), h('span', { class: 'lbl' }, t('code.mode.' + S.mode)), icon('chevronDown', { size: 13 })], () => MODES.map((m) => ({ label: t('code.mode.' + m), desc: t('code.modeD.' + m), icon: MODE_ICO[m], checked: m === S.mode, onClick: () => { S.mode = m; put('mode', m); paint(); } })), { cls: 'btn sm', label: t('code.modeLabel'), align: 'start' });
-    bar = h('div', { class: 'code-bar' }, menuButton([icon('code', { size: 16 }), h('span', { class: 'ellipsis' }, project ? project.title : t('code.projects')), icon('chevronDown', { size: 13 })], () => [{ label: t('code.newProject'), icon: 'plus', onClick: () => create() }, local ? { label: t('code.openFolder'), icon: 'external', onClick: folderDialog } : null, projects.length ? { sep: true } : null,
+    bar = h('div', { class: 'code-bar' + (coder ? ' coder' : '') }, coder ? h('span', { class: 'coder-tag', 'data-tip': t('coder.tip') }, icon('cpu', { size: 14 }), 'Local Coder', h('small', null, t('coder.offline'))) : null, menuButton([icon('code', { size: 16 }), h('span', { class: 'ellipsis' }, project ? project.title : t('code.projects')), icon('chevronDown', { size: 13 })], () => [{ label: t('code.newProject'), icon: 'plus', onClick: () => create() }, local ? { label: t('code.openFolder'), icon: 'external', onClick: folderDialog } : null, projects.length ? { sep: true } : null,
       ...projects.slice(0, 30).map((p) => ({ label: p.title, desc: p.kind === 'folder' ? p.root : null, icon: p.kind === 'folder' ? 'external' : 'blocks', checked: p.id === S.id, onClick: () => load(p.id) })), project ? { sep: true } : null, project ? { label: t('code.removeProject'), icon: 'trash', danger: true, onClick: async () => { if (!(await confirmDialog(t(project.kind === 'folder' ? 'code.removeFolderQ' : 'code.removeQ')))) return; await DEL('/code/projects/' + project.id); projects = projects.filter((p) => p.id !== project.id); load(projects[0] && projects[0].id); } } : null], { cls: 'btn sm code-proj', label: t('code.projects'), align: 'start' }),
       sel, modeBtn, canPc ? h('button', { class: 'chip sm' + (S.pc ? ' pc-on' : ''), 'aria-pressed': String(S.pc), 'data-tip': t('code.pcTip'), onclick: async () => { if (!S.pc && !(await confirmDialog(t('code.pcWarn'), { danger: false, okText: t('code.pcOn') }))) return; S.pc = !S.pc; paint(); } }, icon('monitor', { size: 15 }), t('code.pc')) : null,
       h('span', { class: 'spacer' }), h('button', { class: 'btn ghost icon sm gh-btn', 'data-tip': 'GitHub', 'aria-label': 'GitHub', onclick: githubDialog }, logo('github', 17)), local ? iconBtn('plug', t('code.plugins'), pluginsDialog) : null, h('a', { class: 'btn ghost icon sm', href: '#/skills', 'data-tip': t('nav.skills'), 'aria-label': t('nav.skills') }, icon('wand', { size: 17 })), project ? h('button', { class: 'btn sm primary', onclick: zipIt }, icon('download', { size: 15 }), 'ZIP') : null);
@@ -74,7 +81,8 @@ export async function renderCode(root) {
     }
   }
   const refreshFiles = async () => { if (!project) return; try { project.files = (await GET(`/code/projects/${project.id}/files`)).files; if (openFile && view === 'files') await show(openFile, true); else paintSide(); } catch { /* next event retries */ } };
-  async function show(p, quiet) { try { openFile = p; const c = (await GET(`/code/projects/${project.id}/file?path=${encodeURIComponent(p)}`)).content; view = 'files'; paintSide(c); } catch (e) { openFile = null; paintSide(); if (!quiet) toast(errMsg(e), 'err'); } }
+  async function show(p, quiet) { if (/\.(docx|xlsx|pdf|zip|png|jpe?g|gif|webp|mp3|wav)$/i.test(p)) { try { await downloadAuthed(`/code/projects/${project.id}/raw?path=${encodeURIComponent(p)}`, p.split('/').pop()); } catch (e) { toast(errMsg(e), 'err'); } return; }
+    try { openFile = p; const c = (await GET(`/code/projects/${project.id}/file?path=${encodeURIComponent(p)}`)).content; view = 'files'; paintSide(c); } catch (e) { openFile = null; paintSide(); if (!quiet) toast(errMsg(e), 'err'); } }
   function tree(files) { const root2 = {}; for (const f of files) { const parts = f.path.split('/'); let n = root2; parts.slice(0, -1).forEach((d) => { n = n[d + '/'] = n[d + '/'] || {}; }); n[parts.at(-1)] = f; }
     const draw = (n) => Object.keys(n).sort((a, b) => b.endsWith('/') - a.endsWith('/') || a.localeCompare(b)).map((k) => k.endsWith('/') ? h('details', { open: files.length < 80 }, h('summary', null, k.slice(0, -1)), h('div', { class: 'tr-kids' }, draw(n[k]))) : h('button', { class: 'tr-file' + (n[k].path === openFile ? ' on' : ''), onclick: () => show(n[k].path) }, icon('file', { size: 14 }), h('span', { class: 'ellipsis' }, k))); return draw(root2); }
   function paintSide(content) {

@@ -94,3 +94,15 @@ test('workspace: a full path inside the project works; one outside is refused', 
   await ws.write(path.join(root, 'sub', 'a.txt'), 'hi'); assert.equal(fs.readFileSync(path.join(root, 'sub', 'a.txt'), 'utf8'), 'hi'); assert.equal(await ws.read(path.join(root, 'sub', 'a.txt')), 'hi');
   await assert.rejects(ws.write(path.join(path.dirname(root), 'outside.txt'), 'x'), /inside the project/); await assert.rejects(ws.write(root, 'x'), /inside the project/);
 });
+
+test('office: Word and Excel files from Markdown open as Office zips; cloud projects keep binary files', async () => {
+  const { makeFile } = require('../src/services/agent/office');
+  const docx = await makeFile('docx', '# تقرير\n\nنص **مهم**.\n\n| a | b |\n|---|---|\n| 1 | 2 |', { title: 'T' });
+  const xlsx = await makeFile('xlsx', '## Sales\n\n| item | qty |\n|---|---|\n| tea | 3 |');
+  for (const b of [docx, xlsx]) assert.equal(b.slice(0, 2).toString(), 'PK');
+  assert.match(docx.toString('latin1'), /word\/document\.xml/); assert.match(xlsx.toString('latin1'), /xl\/worksheets\/sheet1\.xml/); assert.match(xlsx.toString('latin1'), /<v>3<\/v>/);
+  const { dbWorkspace } = require('../src/services/agent/workspace'); const rows = new Map();
+  const db = { run: async (_s, _p, path, c) => { rows.set(path, c); return { changes: 1 }; }, get: async (_s, _p, path) => (rows.has(path) ? { content: rows.get(path) } : null), all: async () => [] };
+  const ws = dbWorkspace(db, 'p1'); await ws.write('out/report.docx', docx);
+  assert.deepEqual(await ws.raw('out/report.docx'), docx); await assert.rejects(ws.read('out/report.docx'), /Binary/);
+});

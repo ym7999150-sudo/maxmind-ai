@@ -23,19 +23,15 @@ function mountCode(api, { code, skills, github, localLLM, engines, connections, 
   api.post('/dev/lock', wrap(async (req, res) => res.json(await setDevUnlocked(db, req.userId, false))));
   // ---- local Qwen2.5-Coder (offline)
   const loopback = (req, res, next) => { const a = (req.socket.remoteAddress || '').replace('::ffff:', ''); if (a !== '127.0.0.1' && a !== '::1') return res.status(403).json({ error: { code: 'LOCAL_ONLY', message: 'Local models are managed only on this computer.' } }); next(); };
-  api.get('/local', wrap(async (req, res) => res.json(localLLM.status())));
+  api.post('/office/pdf', wrap(async (req, res) => { const md = String(req.body.markdown || '').slice(0, 400000); try { const b = await require('../services/agent/office').makeFile('pdf', md, { title: String(req.body.title || '').slice(0, 200) }); res.setHeader('Content-Type', 'application/pdf'); res.send(b); } catch (e) { res.status(501).json({ error: { code: 'NO_PDF', message: e.message } }); } }));
+  api.get('/local', wrap(async (req, res) => { const s = localLLM.status(); if (s.models.some((m) => m.installed) && !(s.installing && s.installing.phase !== 'ready' && !s.installing.error)) await localLLM.connectFor(connections, req.userId, req.ip).catch(() => {}); res.json(s); }));
   api.post('/local/install', loopback, wrap(async (req, res) => res.json(localLLM.install(str(req.body.size, 8)))));
   api.delete('/local/:size', loopback, wrap(async (req, res) => res.json(localLLM.remove(req.params.size))));
   /** Ollama, LM Studio and others already running here: list them, connect one with all its models. */
   api.get('/local/engines', loopback, wrap(async (req, res) => res.json({ engines: await engines.list(req.userId) })));
   api.post('/local/engines/:id/connect', loopback, wrap(async (req, res) => res.json(await engines.connect(req.userId, req.params.id, req.ip))));
   /** After an install: (re)create the "Qwen2.5-Coder (offline)" connection with every installed size enabled. */
-  api.post('/local/connect', loopback, wrap(async (req, res) => {
-    for (const c of await connections.list(req.userId)) if (c.providerId === 'qwen-local') await connections.remove(req.userId, c.id, req.ip);
-    const pv = await connections.preview(req.userId, { apiKey: localLLM.KEY, providerId: 'qwen-local' }); if (!pv.ok) return res.status(409).json({ error: { code: 'NOT_INSTALLED', message: pv.error || 'Install a model first.' } });
-    await connections.previewHealth(req.userId, pv.pendingId); const saved = await connections.save(req.userId, { pendingId: pv.pendingId, name: 'Qwen (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip: req.ip });
-    res.json({ ok: true, models: pv.models.length, saved: !!saved });
-  }));
+  api.post('/local/connect', loopback, wrap(async (req, res) => { const r = await localLLM.connectFor(connections, req.userId, req.ip, { force: true }); if (!r.ok) return res.status(409).json({ error: { code: 'NOT_INSTALLED', message: r.error || 'Install a model first.' } }); res.json({ ok: true, models: r.models, saved: true }); }));
   api.get('/github', wrap(async (req, res) => res.json(await github.status(req.userId))));
   api.post('/github', limiter({ windowMs: 60000, max: 10 }), wrap(async (req, res) => res.json(await github.connect(req.userId, str(req.body.token, 300)))));
   api.delete('/github', wrap(async (req, res) => res.json(await github.disconnect(req.userId))));
@@ -53,11 +49,12 @@ function mountCode(api, { code, skills, github, localLLM, engines, connections, 
   c.patch('/projects/:id', wrap(async (req, res) => res.json(await code.update(req.userId, req.params.id, { title: str(req.body.title, 80) }))));
   c.delete('/projects/:id', wrap(async (req, res) => res.json(await code.remove(req.userId, req.params.id))));
   c.get('/projects/:id/files', wrap(async (req, res) => res.json({ files: await (await ws(req)).list() })));
+  c.get('/projects/:id/raw', wrap(async (req, res) => { const p = str(req.query.path, 400); const b = await (await ws(req)).raw(p); res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(p.split('/').pop())}`); res.send(b); }));
   c.get('/projects/:id/file', wrap(async (req, res) => res.json({ content: await (await ws(req)).read(str(req.query.path, 400)) })));
   c.put('/projects/:id/file', wrap(async (req, res) => { if (typeof req.body.content !== 'string') throw new MaxMindError('BAD_REQUEST', 'content required', { status: 400 }); await (await ws(req)).write(str(req.body.path, 400), req.body.content); res.json({ ok: true }); }));
   c.get('/projects/:id/zip', wrap(async (req, res) => { const z = await code.archive(req.userId, req.params.id); res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(z.name)}`); res.send(z.buf); }));
   c.post('/projects/:id/preview', wrap(async (req, res) => res.json({ url: `/api/preview/${await code.previewToken(req.userId, req.params.id)}/` })));
-  c.get('/models', wrap(async (req, res) => res.json({ models: (await code.models(req.userId)).map((m) => ({ key: m.key, modelId: m.modelId, provider: m.providerName })) })));
+  c.get('/models', wrap(async (req, res) => res.json({ models: (await code.models(req.userId)).map((m) => ({ key: m.key, modelId: m.modelId, provider: m.providerName, local: m.providerId === 'qwen-local' })) })));
   c.post('/browse', wrap(async (req, res) => res.json(await code.browse())));
   c.post('/approve/:id', wrap(async (req, res) => res.json(code.answer(req.userId, req.params.id, { ok: req.body.ok === true, always: req.body.always === true, reason: str(req.body.reason, 500) }))));
   c.get('/plugins', wrap(async (req, res) => res.json({ plugins: await code.listPlugins(req.userId) })));

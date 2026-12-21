@@ -123,18 +123,20 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
     if (!hard && srv && pool.includes(srv.model)) return srv.model; // already loaded: no reload for small talk
     return hard ? pool[pool.length - 1] : pool[0];
   }
-  function isHard(text) { return text.length > 600 || /```|\b(refactor|debug|architecture|implement|optimi[sz]e|algorithm|bug|class|function|prove|why)\b|اصلح|برمج|كود|ليه|اشرح/i.test(text); }
+  function isHard(text) { return text.length > 600 || /```|\b(refactor|debug|architecture|implement|optimi[sz]e|algorithm|bug|class|function|prove|why|python|javascript|html|css|sql|script)\b|اصلح|برمج|كود|ليه|اشرح|دال[ةه]|فانكشن|فنكشن|بايثون|جافا|سكريبت|برنامج|موقع|ابني|اعمل/i.test(text); }
   function stop() { if (srv) { try { srv.proc.kill(); } catch { /* gone */ } srv = null; } clearTimeout(idle); }
-  async function ensure(m) {
+  /** minCtx: the context this request needs; a running model with less is restarted bigger (up to 32K). */
+  async function ensure(m, minCtx = 0) {
     clearTimeout(idle); idle = setTimeout(stop, 10 * 60000); idle.unref && idle.unref();
-    if (srv && srv.model === m) return srv; if (starting) { await starting.catch(() => {}); if (srv && srv.model === m) return srv; }
+    if (srv && srv.model === m && srv.ctx >= minCtx) return srv; if (starting) { await starting.catch(() => {}); if (srv && srv.model === m && srv.ctx >= minCtx) return srv; }
     stop();
     // A GPU is here but only the CPU engine was downloaded (older install): use the CPU now, fetch the GPU engine (~30 MB) for next time.
     if (useGpu() && !exe() && exeIn(cpuDir) && !gpuJob) { gpuJob = { done: false }; getEngine(() => {}).then(() => { gpuJob.done = true; }, () => { gpuJob = null; gpuBroken = true; }); }
     const gpuX = useGpu() ? exe() : null; const x = gpuX || exeIn(cpuDir) || exe(); if (!x) throw new ProviderError('UNAVAILABLE', 'The local engine is not installed.', { httpStatus: 409 });
     starting = (async () => {
       const port = await freePort(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
-      const spare = os.freemem() - m.gb * GB; const ctx = spare > 4 * GB ? 16384 : spare > 2 * GB ? 8192 : spare > GB ? 4096 : 2048;
+      const g = detectGpu(); const spare = os.freemem() + (gpuX && g && g.vramMb ? g.vramMb * 1048576 * 0.85 : 0) - m.gb * GB; const byRam = spare > 4 * GB ? 16384 : spare > 2 * GB ? 8192 : 4096; // the agent's instructions alone are ~2K tokens, so never under 4K
+      const ctx = Math.min(32768, Math.max(byRam, Math.ceil(minCtx / 1024) * 1024));
       const draft = m.gb >= 2 && m.family === 'coder' && installed().find((d) => d.size === '0.5B'); // drafts must share the model family's vocabulary
       const args = ['-m', fileOf(m), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(Math.max(1, Math.min(cores - 1, 8))), '-np', '1', '-b', '512', '-ub', '256', '-fa', 'on', '-ctk', process.env.MAXMIND_KV_K || 'q8_0', '-ctv', process.env.MAXMIND_KV_V || 'q4_0', '--cache-reuse', '256', '--jinja', '-a', m.id];
       if (draft) args.push('-md', fileOf(draft), '--draft-max', '8', '--draft-min', '1');
@@ -163,9 +165,13 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
     checkKey(c); const msgs = [...(req.system ? [{ role: 'system', content: req.system }] : []), ...req.messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: flat(m) }))];
     const last = flat(req.messages[req.messages.length - 1] || { content: '' });
     if (/^Reply with the single word/.test(last)) { if (!installed().length) throw new ProviderError('UNAVAILABLE', 'Not installed', { httpStatus: 409 }); onDelta && onDelta('ok'); return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } }; }
-    const m = choose(req.model, last); const s = await ensure(m);
-    const r = await fetchImpl(`http://127.0.0.1:${s.port}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: req.signal,
-      body: JSON.stringify({ messages: msgs, stream: true, max_tokens: Math.min(req.maxTokens || 4096, s.ctx), temperature: req.temperature ?? (m.family === 'qwen3' ? 0.6 : 0.4), cache_prompt: true, stream_options: { include_usage: true }, ...(m.family === 'qwen3' ? { chat_template_kwargs: { enable_thinking: isHard(last) } } : {}) }) });
+    const m = choose(req.model, last); const want = Math.min(32768, Math.ceil(JSON.stringify(msgs).length / 3) + Math.min(req.maxTokens || 1024, 2048)); let s = await ensure(m, want); if (process.env.MAXMIND_DEBUG_LOCAL) console.error('LOCAL REQUEST', m.id, JSON.stringify(msgs).slice(0, 3000));
+    const ask = () => fetchImpl(`http://127.0.0.1:${s.port}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: req.signal,
+      body: JSON.stringify({ messages: msgs, stream: true, max_tokens: Math.max(256, Math.min(req.maxTokens || 4096, s.ctx - Math.ceil(JSON.stringify(msgs).length / 3.2))), temperature: req.temperature ?? (m.family === 'qwen3' ? 0.6 : 0.4), cache_prompt: true, stream_options: { include_usage: true }, ...(m.family === 'qwen3' ? { chat_template_kwargs: { enable_thinking: isHard(last) } } : {}) }) });
+    let r = await ask();
+    if (r.status === 400) { const body = await r.text(); const n = (body.match(/n_prompt_tokens\"?:\s*(\d+)/) || [])[1]; // too long for the running context: restart bigger once
+      if (!/exceed_context_size|exceeds the available context/.test(body) || !n) throw new ProviderError('BAD_REQUEST', body.slice(0, 300), { httpStatus: 400 });
+      s = await ensure(m, Math.min(32768, Number(n) + 1536)); r = await ask(); }
     if (!r.ok) throw new ProviderError(r.status === 400 ? 'BAD_REQUEST' : 'UNAVAILABLE', (await r.text()).slice(0, 300), { httpStatus: r.status });
     let content = '', finish = 'stop', usage = null, buf = ''; const dec = new TextDecoder();
     for await (const ch of r.body) { buf += dec.decode(ch, { stream: true }); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line.startsWith('data:')) continue; const d = line.slice(5).trim(); if (d === '[DONE]') continue;
@@ -181,6 +187,16 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
   };
   const providerDef = { id: 'qwen-local', name: 'Qwen (offline on this computer)', website: 'https://github.com/QwenLM/Qwen2.5-Coder', apiBaseUrl: 'http://127.0.0.1', documentationUrl: null, apiKeyUrl: null,
     adapter: 'qwen-local', authenticationMethod: 'local', classification: 'FREE', tags: ['local', 'offline'], keyPatterns: [`^${KEY}$`], hintPriority: 9, modelDiscoveryMethod: 'local files' };
-  return { status, install, remove, stop, adapter, providerDef, KEY, AUTO, LADDER, available, _choose: choose };
+  /** Makes sure this user's "Qwen (offline)" connection exists and lists every installed size. Called at startup, on the Local AI page and after installs. */
+  async function connectFor(connections, userId, ip, { force = false } = {}) {
+    if (!available || !installed().length) return { ok: false, models: 0 };
+    const mine = (await connections.list(userId)).filter((c) => c.providerId === KEY);
+    if (!force && mine.length && mine[0].stats && mine[0].stats.enabled >= installed().length + 1) return { ok: true, models: mine[0].stats.enabled, already: true };
+    for (const c of mine) await connections.remove(userId, c.id, ip);
+    const pv = await connections.preview(userId, { apiKey: KEY, providerId: KEY }); if (!pv.ok) return { ok: false, models: 0, error: pv.error };
+    await connections.previewHealth(userId, pv.pendingId); await connections.save(userId, { pendingId: pv.pendingId, name: 'Qwen (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip });
+    return { ok: true, models: pv.models.length };
+  }
+  return { status, install, remove, stop, adapter, providerDef, KEY, AUTO, LADDER, available, connectFor, _choose: choose };
 }
 module.exports = { createLocalLLM, unzip };

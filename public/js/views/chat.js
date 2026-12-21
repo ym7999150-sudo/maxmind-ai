@@ -164,6 +164,7 @@ function reqPanel(d) {
 
 async function onListClick(e) {
   const b = e.target.closest('button[data-act]'); if (!b) return; const a = b.dataset.act;
+  if (a === 'make-file') return makeFile(b);
   if (a === 'copy-code') return navigator.clipboard.writeText(b.closest('.codeblock').querySelector('code').textContent).then(() => toast(t('chat.copied'), 'ok'));
   if (a === 'dl-code') { const lang = b.dataset.lang || 'txt'; const ext = { javascript: 'js', js: 'js', python: 'py', py: 'py', typescript: 'ts', ts: 'ts', html: 'html', css: 'css', json: 'json', bash: 'sh', sh: 'sh', sql: 'sql', java: 'java' }[lang] || lang || 'txt'; return download('code.' + ext, b.closest('.codeblock').querySelector('code').textContent); }
   const m = msgs[+b.dataset.i]; if (!m) return;
@@ -288,3 +289,21 @@ function toggleVoice() {
 }
 function setTalk(v) { talk = v; const c = $('#talkChip'); if (c) c.setAttribute('aria-pressed', String(v)); if (v && !listening()) toggleVoice(); if (!v) { stopListening(); speechSynthesis && speechSynthesis.cancel(); } }
 export { kbd };
+
+/** A file the model wrote as ```file:name.docx|xlsx|pdf: built here in the page (Word, Excel) or printed to PDF
+ *  by this computer's Edge/Chrome (desktop) or the browser's own "Save as PDF" (web). */
+async function makeFile(btn) {
+  const name = btn.dataset.name, md = decodeURIComponent(btn.dataset.src), kind = name.split('.').pop().toLowerCase(), title = name.replace(/\.[^.]+$/, '');
+  btn.disabled = true;
+  try {
+    const o = await import('../office.mjs'); let blob;
+    if (kind === 'docx') blob = new Blob([o.docx(md, { title })], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    else if (kind === 'xlsx') blob = new Blob([o.xlsx(md)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    else {
+      const r = state.meta && !state.meta.serverless ? await fetch('/api/office/pdf', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrf }, body: JSON.stringify({ markdown: md, title }) }) : null;
+      if (r && r.ok) blob = await r.blob();
+      else { const f = h('iframe', { style: { position: 'fixed', width: '0', height: '0', border: '0', right: '0', bottom: '0' } }); document.body.append(f); f.contentDocument.open(); f.contentDocument.write(o.printHtml(md, { title })); f.contentDocument.close(); setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); }, 300); toast(t('file.printPdf'), 'info'); return; }
+    }
+    const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); toast(t('file.ready', { n: name }), 'ok');
+  } catch (e) { toast(errMsg(e), 'err'); } finally { btn.disabled = false; }
+}

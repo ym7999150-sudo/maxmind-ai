@@ -12,14 +12,15 @@ const { isCut, joinCut, CONTINUE } = require('./output');
  */
 const DOC = {
   list_files: 'List project files. No args.', read_file: 'Args: path, [start], [end] (line numbers).', search: 'Find text in project files. Args: query.',
-  write_file: 'Create or overwrite a whole file. Args: path, content.', edit_file: 'Replace one exact snippet. Args: path, find (must match exactly once), replace.', delete_file: 'Args: path.',
+  write_file: 'Create or overwrite a whole file. Args: path, content.',
+  make_file: 'Create a Word (.docx), Excel (.xlsx) or PDF (.pdf) document. Args: path (ending in .docx, .xlsx or .pdf), content (Markdown: headings, paragraphs, lists, tables; for .xlsx put the data in Markdown tables, a "## Name" line before a table names its sheet, or give CSV), title (optional).', edit_file: 'Replace one exact snippet. Args: path, find (must match exactly once), replace.', delete_file: 'Args: path.',
   use_skill: 'Load the full text of a saved skill. Args: name.', save_skill: 'Save a reusable skill you learned. Args: name, description, content.', remember: 'Store a lasting fact about the user. Args: fact.',
   update_notes: 'Replace the project notes (goal, decisions, structure, what is left). They are always shown to you. Args: content.',
   run_command: `Run a ${WIN ? 'Windows PowerShell' : 'shell'} command in the project folder. Args: command, [timeout] seconds (default 120, max 600). Never start servers that do not exit.`,
   open_path: 'Open a file or folder on the user\'s computer in its default app. Args: path.',
   computer: 'See and control the screen. Args: action = screenshot | click | move | drag | scroll | type | key; x, y (pixels of the last screenshot), x2, y2, button=right, double=true, amount (scroll, + is down), text, keys (e.g. ctrl+s). Every action returns a fresh screenshot.'
 };
-const LOCAL = ['run_command', 'open_path'], WRITE = ['write_file', 'edit_file', 'delete_file'];
+const LOCAL = ['run_command', 'open_path'], WRITE = ['write_file', 'make_file', 'edit_file', 'delete_file'];
 const RAW = new Set(['content', 'find', 'replace']);
 
 function parseTools(text) {
@@ -96,6 +97,7 @@ async function runAgent(o) {
       case 'read_file': { const L = (await ws.read(req('path'))).split('\n'); const s = Math.max(1, +a.start || 1), e = Math.min(L.length, +a.end || s + 1499); return L.slice(s - 1, e).join('\n').slice(0, 80000) + (e < L.length ? `\n[lines ${s}-${e} of ${L.length}]` : ''); }
       case 'search': { const q = req('query').toLowerCase(); const hits = []; for (const f of await ws.list()) { if (hits.length >= 80 || f.size > 500000) continue; let t; try { t = await ws.read(f.path); } catch { continue; } t.split('\n').forEach((l, i) => { if (hits.length < 80 && l.toLowerCase().includes(q)) hits.push(`${f.path}:${i + 1}: ${l.trim().slice(0, 200)}`); }); } return hits.join('\n') || 'No matches.'; }
       case 'write_file': await ws.write(req('path'), req('content')); emit('files', { path: a.path }); return `Saved ${a.path} (${a.content.split('\n').length} lines).`;
+      case 'make_file': { const p = req('path'); const kind = (p.match(/\.(docx|xlsx|pdf)$/i) || [])[1]; if (!kind) return 'ERROR: path must end in .docx, .xlsx or .pdf'; const buf = await require('./office').makeFile(kind.toLowerCase(), req('content'), { title: a.title || '' }); await ws.write(p, buf); emit('files', { path: p }); return `Created ${p} (${Math.round(buf.length / 1024)} KB).`; }
       case 'edit_file': {
         const t = await ws.read(req('path')); const crlf = t.includes('\r\n'); const s = t.replace(/\r\n/g, '\n'), f = req('find').replace(/\r\n/g, '\n'); const n = f ? s.split(f).length - 1 : 0;
         if (n !== 1) throw new Error(n ? `"find" matches ${n} times; include more context.` : '"find" was not found; read the file and copy the exact text.');
