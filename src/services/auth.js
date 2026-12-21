@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { hashPassword, verifyPassword } = require('../crypto');
 const { audit } = require('./audit');
 
-const COOKIE = 'mm_sid'; const DESKTOP = 'MAXMIND Desktop';
+const COOKIE = 'mm_sid'; const DESKTOP = 'MAXMIND Desktop'; const OPEN = 'MAXMIND Open';
 function createAuth({ cfg, db }) {
   const hmac = (t) => crypto.createHmac('sha256', cfg.authSecret).update(t).digest('hex');
   const MAX_FAILS = 6, LOCK_MS = 10 * 60000; // lockout counters live in the DB, so they hold across serverless instances
@@ -41,19 +41,27 @@ function createAuth({ cfg, db }) {
     await db.run('INSERT INTO sessions(id_hash,user_id,csrf,created_at,expires_at,ip,ua) VALUES(?,?,?,?,?,?,?)', hmac(token), u.id, csrf, now, now + 30 * 86400000, ip, DESKTOP);
     await db.run('UPDATE users SET last_login_at=? WHERE id=?', now, u.id); return { cookie: cookieHeader(token, 30 * 86400) };
   }
+  /** Open access: anyone who opens the app gets a session for the owner account, with no password. */
+  async function openLogin(ip) {
+    const u = await db.get('SELECT * FROM users ORDER BY created_at LIMIT 1'); if (!u) return null;
+    const token = crypto.randomBytes(32).toString('base64url'); const csrf = crypto.randomBytes(24).toString('base64url'); const now = Date.now();
+    await db.run('INSERT INTO sessions(id_hash,user_id,csrf,created_at,expires_at,ip,ua) VALUES(?,?,?,?,?,?,?)', hmac(token), u.id, csrf, now, now + 30 * 86400000, ip, OPEN);
+    return { cookie: cookieHeader(token, 30 * 86400), session: { hash: hmac(token), userId: u.id, username: u.username, csrf, desktop: false, mustChangePassword: false, fresh: true } };
+  }
   const isFirstRun = async () => !!(await db.get('SELECT 1 x FROM users WHERE must_change_password=1 LIMIT 1'));
   const publicUser = (u) => ({ id: u.id, username: u.username, mustChangePassword: !!u.must_change_password });
   async function sessionFrom(req) {
     const t = parseCookies(req.headers.cookie)[COOKIE]; if (!t) return null;
     const s = await db.get('SELECT s.*, u.username, u.must_change_password FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=?', hmac(t));
     if (!s) return null; if (s.expires_at < Date.now()) { await db.run('DELETE FROM sessions WHERE id_hash=?', s.id_hash); return null; }
-    return { hash: s.id_hash, userId: s.user_id, username: s.username, csrf: s.csrf, desktop: s.ua === DESKTOP, mustChangePassword: !!s.must_change_password && s.ua !== DESKTOP };
+    return { hash: s.id_hash, userId: s.user_id, username: s.username, csrf: s.csrf, desktop: s.ua === DESKTOP, mustChangePassword: !!s.must_change_password && s.ua !== DESKTOP && !cfg.openAccess };
   }
   /** Express middleware: attaches req.session. `allowPendingPasswordChange` lets the forced-change screen through. */
   function requireAuth({ allowPendingPasswordChange = false } = {}) {
-    return (req, res, next) => sessionFrom(req).then((s) => {
+    return (req, res, next) => sessionFrom(req).then(async (s) => {
+      if (!s && cfg.openAccess) { const o = await openLogin(req.ip); if (o) { res.append('Set-Cookie', o.cookie); s = o.session; } }
       if (!s) return res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Please sign in.' } });
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      if (!s.fresh && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
         const sent = req.headers['x-csrf-token'];
         if (!sent || sent.length !== s.csrf.length || !crypto.timingSafeEqual(Buffer.from(sent), Buffer.from(s.csrf))) return res.status(403).json({ error: { code: 'CSRF', message: 'Invalid CSRF token.' } });
       }
@@ -78,6 +86,6 @@ function createAuth({ cfg, db }) {
     return null;
   }
   async function logout(req) { const s = await sessionFrom(req); if (s) { await db.run('DELETE FROM sessions WHERE id_hash=?', s.hash); await audit(db, s.userId, 'logout', null, req.ip); } return `${COOKIE}=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0`; }
-  return { seedDefaultUser, desktopLogin, isFirstRun, login, logout, requireAuth, sessionFrom, changePassword, publicUser, COOKIE };
+  return { openLogin, seedDefaultUser, desktopLogin, isFirstRun, login, logout, requireAuth, sessionFrom, changePassword, publicUser, COOKIE };
 }
 module.exports = { createAuth };

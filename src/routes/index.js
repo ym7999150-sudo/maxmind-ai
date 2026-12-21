@@ -17,7 +17,7 @@ function buildRoutes(ctx) {
   const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 
   r.get('/health', wrap(async (req, res) => { let dbOk = true; try { await db.get('SELECT 1 x'); } catch { dbOk = false; } res.status(dbOk ? 200 : 503).json({ status: dbOk ? 'ok' : 'degraded', db: dbOk ? 'ok' : 'unreachable', mock: cfg.mock }); }));
-  r.get('/meta', wrap(async (req, res) => res.json({ name: 'MAXMIND AI', version: VERSION, firstRun: await auth.isFirstRun(), desktop: !!cfg.desktopToken, defaultPassword: (await auth.isFirstRun()) ? cfg.defaultPassword : undefined, mockMode: cfg.mock, serverless: !!cfg.serverless, storage: { dialect: db.dialect, ephemeral: !!db.ephemeral },
+  r.get('/meta', wrap(async (req, res) => res.json({ name: 'MAXMIND AI', version: VERSION, firstRun: await auth.isFirstRun(), desktop: !!cfg.desktopToken, openAccess: !!cfg.openAccess, defaultPassword: !cfg.openAccess && (await auth.isFirstRun()) ? cfg.defaultPassword : undefined, mockMode: cfg.mock, serverless: !!cfg.serverless, storage: { dialect: db.dialect, ephemeral: !!db.ephemeral },
     maxUploadBytes: cfg.maxUploadBytes, features: { maxcoderLocal: !cfg.serverless, localTools: code.local, computer: code.canControl } })));
   // Vercel Cron (Authorization: Bearer CRON_SECRET): background health refresh for serverless deployments
   r.get('/cron/refresh', wrap(async (req, res) => {
@@ -42,7 +42,7 @@ function buildRoutes(ctx) {
     res.setHeader('Set-Cookie', out.cookie); res.json({ user: out.user, csrf: out.csrf });
   }));
   r.post('/auth/logout', pending, wrap(async (req, res) => { res.setHeader('Set-Cookie', await auth.logout(req)); res.json({ ok: true }); }));
-  r.get('/auth/me', pending, wrap(async (req, res) => { const s = await getSettings(db, req.userId); res.json({ user: { id: req.userId, username: req.session.username, mustChangePassword: req.session.mustChangePassword }, csrf: req.session.csrf, settings: s, mockMode: cfg.mock }); }));
+  r.get('/auth/me', pending, wrap(async (req, res) => { const s = await getSettings(db, req.userId); res.json({ user: { id: req.userId, username: req.session.username, mustChangePassword: req.session.mustChangePassword }, csrf: req.session.csrf, settings: s, mockMode: cfg.mock, openAccess: !!cfg.openAccess }); }));
   r.post('/auth/change-password', pending, wrap(async (req, res) => {
     const out = await auth.changePassword(req.userId, str(req.body.currentPassword, 200), str(req.body.newPassword, 200), req.ip, req.session.hash);
     if (out.error === 'INVALID_CURRENT_PASSWORD') return res.status(400).json({ error: { code: out.error, message: 'Current password is incorrect.' } });

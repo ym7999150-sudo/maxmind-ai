@@ -52,7 +52,7 @@ test('serverless: no database attached → ephemeral SQLite reported by /api/met
 });
 
 test('serverless: state lives in the DB — preview saved by another instance, lockout survives restarts', async () => {
-  const file = path.join(os.tmpdir(), `mm-sl-${crypto.randomBytes(4).toString('hex')}.db`); const env = { ...secrets(), DATABASE_URL: 'file:' + file, ALLOW_INSECURE_LOCAL: '1', MAXCODER_FALLBACK: '0' };
+  const file = path.join(os.tmpdir(), `mm-sl-${crypto.randomBytes(4).toString('hex')}.db`); const env = { ...secrets(), DATABASE_URL: 'file:' + file, ALLOW_INSECURE_LOCAL: '1', MAXCODER_FALLBACK: '0', MAXMIND_LOGIN: 'on' };
   const A = createApp(loadEnv({ overrides: env })); const B = createApp(loadEnv({ overrides: env })); await A.ready; await B.ready;
   const sa = await listen(A.app), sb = await listen(B.app); const fp = await fakeProvider();
   try {

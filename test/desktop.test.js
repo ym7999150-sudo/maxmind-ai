@@ -65,3 +65,14 @@ test('local Qwen: status, ladder, and Auto picks a small size for small talk and
   await assert.rejects(l.adapter.listModels({ apiKey: 'nope' }), /qwen-local/); const app = await startApp({ LOCAL_TOOLS: '0' }); t.after(() => app.close()); const c = await readyClient(app.base);
   assert.equal((await c.get('/api/local')).json.available, false);
 });
+
+test('open access: no password screen; the first visit signs in and can write right away', async (t) => {
+  const app = await startApp({ MAXMIND_LOGIN: 'off' }); t.after(() => app.close());
+  const m = await (await fetch(app.base + '/api/meta')).json(); assert.equal(m.openAccess, true); assert.equal(m.defaultPassword, undefined);
+  const r = await fetch(app.base + '/api/auth/me'); assert.equal(r.status, 200); const me = await r.json();
+  assert.equal(me.openAccess, true); assert.equal(me.user.mustChangePassword, false);
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  const w = await fetch(app.base + '/api/settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json', 'x-csrf-token': me.csrf }, body: JSON.stringify({ theme: 'dark' }) });
+  assert.equal(w.status, 200);
+  const bad = await fetch(app.base + '/api/settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: '{}' }); assert.equal(bad.status, 403);
+});

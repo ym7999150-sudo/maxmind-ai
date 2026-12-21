@@ -40,6 +40,8 @@ function loadEnv({ root = path.join(__dirname, '..'), overrides = {} } = {}) {
     cronSecret: e.CRON_SECRET || null,
     healthTtlMs: num('HEALTH_TTL_MINUTES', 30) * 60000, healthMaxModels: num('HEALTHCHECK_MAX_MODELS', 40), maxUploadBytes: uploadMb * 1048576,
     uploadDir: path.resolve(home, e.UPLOAD_DIR || 'data/uploads'), sessionHours: num('SESSION_HOURS', 24 * 7), defaultPassword: 'MaxMind AI 2026',
+    // Open access (no password screen) is on until MAXMIND_LOGIN=on brings sign-in back.
+    openAccess: e.MAXMIND_LOGIN !== 'on',
     maxcoderPort: num('MAXCODER_PORT', 5055), pythonBin: e.PYTHON_BIN || null,
     localFallback: e.MAXCODER_FALLBACK !== '0'
   };

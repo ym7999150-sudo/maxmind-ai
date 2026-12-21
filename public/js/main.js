@@ -39,7 +39,7 @@ async function boot() {
   initLang(); initTooltips(); initDesktopFrame(); let me;
   GET('/meta').then((m) => { state.meta = m; paintMeta(); if (m.desktop && !boot.hb) boot.hb = setInterval(() => fetch('/api/health').catch(() => {}), 60000); }).catch(() => {});
   try { me = await GET('/auth/me'); } catch { return loginScreen(); }
-  state.user = me.user; state.csrf = me.csrf; state.settings = me.settings; state.mockMode = me.mockMode;
+  state.user = me.user; state.csrf = me.csrf; state.settings = me.settings; state.mockMode = me.mockMode; state.openAccess = !!me.openAccess;
   await setLang(state.settings.language, { persist: true }); applyTheme(state.settings);
   if (me.user.mustChangePassword) return pwScreen(); shell();
 }
@@ -100,7 +100,7 @@ function userMenuItems() {
   return [{ header: true, label: state.user.username }, { label: t('nav.settings'), icon: 'gear', onClick: () => go('settings') }, { sep: true }, { header: true, label: t('shell.theme') },
     ...[['dark', 'moon'], ['light', 'sun'], ['system', 'monitor']].map(([v, ico]) => ({ label: t('theme.' + v), icon: ico, checked: th === v, onClick: () => setTheme(v) })), { sep: true }, { header: true, label: t('shell.language') },
     ...LANGS.map((l) => ({ label: l.name, icon: 'languages', checked: getLang() === l.id, onClick: () => switchLang(l.id) })), { sep: true },
-    { label: t('shell.shortcuts'), icon: 'keyboard', hint: kbd(modKey, '/'), onClick: shortcutsModal }, { label: t('auth.signOut'), icon: 'logout', danger: true, onClick: signOut }];
+    { label: t('shell.shortcuts'), icon: 'keyboard', hint: kbd(modKey, '/'), onClick: shortcutsModal }, state.openAccess ? null : { label: t('auth.signOut'), icon: 'logout', danger: true, onClick: signOut }].filter(Boolean);
 }
 function shell() {
   const initials = (state.user.username || '?').slice(0, 2).toUpperCase();
@@ -218,8 +218,8 @@ function openPalette() {
     { group: t('cmd.actions'), label: t('shell.shortcuts'), icon: 'keyboard', hint: kbd(modKey, '/'), run: shortcutsModal },
     ...['account', 'security', 'appearance', 'chat', 'tokens', 'memory', 'files', 'voice'].map((s) => ({ group: t('cmd.settings'), label: t('set.' + s), icon: 'sliders', run: () => { location.hash = '#/settings'; setTimeout(() => { const el = document.getElementById('s-' + s); el && el.scrollIntoView({ behavior: 'smooth' }); }, 250); } })),
     ...state.chats.slice(0, 30).map((c) => ({ group: t('cmd.chats'), label: c.title, icon: 'chat', run: () => openFromList(c.id) })),
-    { group: t('cmd.actions'), label: t('cmd.signOut'), icon: 'logout', run: signOut }
-  ];
+    state.openAccess ? null : { group: t('cmd.actions'), label: t('cmd.signOut'), icon: 'logout', run: signOut }
+  ].filter(Boolean);
   let sel = 0, shown = [];
   const input = h('input', { type: 'text', placeholder: t('cmd.placeholder'), role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cmdk-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' });
   const list = h('div', { class: 'cmdk-list', id: 'cmdk-list', role: 'listbox' });
