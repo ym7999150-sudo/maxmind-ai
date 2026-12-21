@@ -33,7 +33,7 @@ function mountCode(api, { code, skills, github, localLLM, engines, connections, 
   api.post('/local/connect', loopback, wrap(async (req, res) => {
     for (const c of await connections.list(req.userId)) if (c.providerId === 'qwen-local') await connections.remove(req.userId, c.id, req.ip);
     const pv = await connections.preview(req.userId, { apiKey: localLLM.KEY, providerId: 'qwen-local' }); if (!pv.ok) return res.status(409).json({ error: { code: 'NOT_INSTALLED', message: pv.error || 'Install a model first.' } });
-    await connections.previewHealth(req.userId, pv.pendingId); const saved = await connections.save(req.userId, { pendingId: pv.pendingId, name: 'Qwen2.5-Coder (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip: req.ip });
+    await connections.previewHealth(req.userId, pv.pendingId); const saved = await connections.save(req.userId, { pendingId: pv.pendingId, name: 'Qwen (offline)', enableModelIds: pv.models.map((m) => m.modelId), ip: req.ip });
     res.json({ ok: true, models: pv.models.length, saved: !!saved });
   }));
   api.get('/github', wrap(async (req, res) => res.json(await github.status(req.userId))));

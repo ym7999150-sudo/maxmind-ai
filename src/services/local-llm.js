@@ -12,6 +12,10 @@
  *     several at a time — fewer full passes of the big model per answer.
  *  6. KV cache in 8-bit, context sized to free RAM, threads = CPU cores, one request at a time.
  *  7. Prompt-prefix reuse between turns, and the model is unloaded after 10 idle minutes to give the RAM back.
+ *  8. Graphics card: when there is one (NVIDIA, AMD Radeon, Intel Arc), the Vulkan build of llama.cpp is used with --fit,
+ *     which puts as many layers as fit into the card's own memory. Same model, same answers, far less RAM, faster.
+ *  9. Conversation memory (KV cache) in 4-bit with Flash Attention: about half the memory of 8-bit.
+ * 10. Qwen3-4B: a newer model that beats the older 7B on most tasks at about half its size; it "thinks" only for hard prompts.
  */
 const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib'); const net = require('net');
 const { spawn, execFileSync } = require('child_process');
@@ -23,7 +27,23 @@ const LADDER = [
   { id: 'qwen2.5-coder-1.5b', size: '1.5B', files: ['qwen2.5-coder-1.5b-instruct-q4_k_m.gguf'], gb: 1.12, needGb: 2.0 },
   { id: 'qwen2.5-coder-3b', size: '3B', files: ['qwen2.5-coder-3b-instruct-q4_k_m.gguf'], gb: 2.10, needGb: 3.4 },
   { id: 'qwen2.5-coder-7b', size: '7B', files: ['qwen2.5-coder-7b-instruct-q4_k_m-00001-of-00002.gguf', 'qwen2.5-coder-7b-instruct-q4_k_m-00002-of-00002.gguf'], gb: 4.68, needGb: 6.4 }
-].map((m) => ({ ...m, repo: `Qwen/Qwen2.5-Coder-${m.size}-Instruct-GGUF` }));
+].map((m) => ({ ...m, family: 'coder', name: `Qwen2.5-Coder ${m.size}`, repo: `Qwen/Qwen2.5-Coder-${m.size}-Instruct-GGUF` }));
+// Qwen3-4B (Apache 2.0, official GGUF): placed by size between 3B and 7B.
+LADDER.splice(3, 0, { id: 'qwen3-4b', size: '4B', files: ['Qwen3-4B-Q4_K_M.gguf'], gb: 2.50, needGb: 3.2, family: 'qwen3', name: 'Qwen3 4B', repo: 'Qwen/Qwen3-4B-GGUF', newest: true });
+const GPU_ASSET = { 'win32-x64': 'win-vulkan-x64.zip', 'linux-x64': 'ubuntu-vulkan-x64.tar.gz', 'linux-arm64': 'ubuntu-vulkan-arm64.tar.gz' }[`${process.platform}-${process.arch}`];
+/** A graphics card worth offloading to, found once: { name, vramMb } or null. Apple Silicon uses Metal through the normal build. */
+let gpuInfo;
+function detectGpu() {
+  if (gpuInfo !== undefined) return gpuInfo; gpuInfo = null;
+  if (process.env.MAXMIND_NO_GPU === '1') return gpuInfo;
+  if (process.platform === 'darwin' && process.arch === 'arm64') return (gpuInfo = { name: 'Apple GPU (Metal)', vramMb: 0, metal: true });
+  try { const o = execFileSync('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { timeout: 4000, windowsHide: true }).toString().split('\n')[0].split(','); if (o[0] && o[0].trim()) return (gpuInfo = { name: o[0].trim(), vramMb: parseInt(o[1], 10) || 0 }); } catch { /* no NVIDIA tools */ }
+  try {
+    const out = process.platform === 'win32' ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name'], { timeout: 6000, windowsHide: true }).toString() : execFileSync('sh', ['-c', 'lspci 2>/dev/null | grep -iE "vga|3d"'], { timeout: 4000 }).toString();
+    const card = out.split(/\r?\n/).find((l) => /NVIDIA|GeForce|Radeon RX|Radeon Pro|Arc\b/i.test(l)); if (card) gpuInfo = { name: card.replace(/^.*?: /, '').trim(), vramMb: 0 };
+  } catch { /* no GPU info */ }
+  return gpuInfo;
+}
 const LLAMA_TAG = process.env.LLAMA_CPP_TAG || 'b13555';
 const ASSET = { 'win32-x64': 'win-cpu-x64.zip', 'win32-arm64': 'win-cpu-arm64.zip', 'linux-x64': 'ubuntu-x64.tar.gz', 'linux-arm64': 'ubuntu-arm64.tar.gz', 'darwin-arm64': 'macos-arm64.tar.gz' }[`${process.platform}-${process.arch}`];
 const GB = 1024 ** 3;
@@ -44,18 +64,29 @@ const find = (dir, name) => { for (const e of fs.readdirSync(dir, { withFileType
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); s.on('error', rej); });
 
 function createLocalLLM({ cfg, fetchImpl = fetch }) {
-  const dir = path.join(cfg.home, 'data', 'local-llm'); const binDir = path.join(dir, 'llama.cpp'); const modelDir = path.join(dir, 'models');
+  const dir = path.join(cfg.home, 'data', 'local-llm'); const cpuDir = path.join(dir, 'llama.cpp'), gpuDir = path.join(dir, 'llama.cpp-vulkan'); const modelDir = path.join(dir, 'models');
+  const useGpu = () => { const g = detectGpu(); return !!(g && !g.metal && GPU_ASSET && !gpuBroken); }; let gpuBroken = false, gpuJob = null;
+  const binDir = () => (useGpu() ? gpuDir : cpuDir); const assetName = () => (useGpu() ? GPU_ASSET : ASSET);
   const available = !cfg.serverless && cfg.localTools && !!ASSET;
   let job = null; // current install: { size, phase, done, total, error }
   let srv = null; let idle = null; let starting = null;
 
-  const exe = () => fs.existsSync(binDir) ? find(binDir, process.platform === 'win32' ? 'llama-server.exe' : 'llama-server') : null;
+  const exeIn = (d) => fs.existsSync(d) ? find(d, process.platform === 'win32' ? 'llama-server.exe' : 'llama-server') : null;
+  const exe = () => exeIn(binDir());
+  /** Gets the engine build for this computer (GPU or CPU) into its folder. */
+  async function getEngine(onBytes) {
+    const d = binDir(), asset = assetName(); const a = path.join(dir, 'llama-' + path.basename(d) + '.' + (asset.endsWith('.zip') ? 'zip' : 'tar.gz'));
+    await download(`https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-${asset}`, a, onBytes);
+    fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true });
+    if (a.endsWith('.zip')) unzip(fs.readFileSync(a), d); else execFileSync('tar', ['-xzf', a, '-C', d]);
+    fs.rmSync(a, { force: true }); const x = exeIn(d); if (!x) throw new Error('llama-server was not found in the download'); if (process.platform !== 'win32') fs.chmodSync(x, 0o755); return x;
+  }
   const fileOf = (m) => path.join(modelDir, m.files[0]);
   const installed = () => LADDER.filter((m) => m.files.every((f) => fs.existsSync(path.join(modelDir, f))));
-  const hardware = () => { const total = os.totalmem(), free = os.freemem(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length; const fit = [...LADDER].reverse().find((m) => m.needGb * GB <= total * 0.6) || LADDER[0]; return { totalGb: +(total / GB).toFixed(1), freeGb: +(free / GB).toFixed(1), cores, platform: `${process.platform}-${process.arch}`, recommended: fit.size }; };
+  const hardware = () => { const total = os.totalmem(), free = os.freemem(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length; const g = detectGpu(); const vram = g && !g.metal ? (g.vramMb || 0) * 1048576 * 0.85 : 0; const fit = [...LADDER].reverse().find((m) => m.needGb * GB <= total * 0.6 + vram && (m.family === 'qwen3' || !LADDER.some((q) => q.family === 'qwen3' && q.needGb * GB <= total * 0.6 + vram && q.gb >= m.gb * 0.5))) || LADDER[0]; return { totalGb: +(total / GB).toFixed(1), freeGb: +(free / GB).toFixed(1), cores, platform: `${process.platform}-${process.arch}`, recommended: fit.size, gpu: g ? { name: g.name, vramGb: g.vramMb ? +(g.vramMb / 1024).toFixed(1) : null, metal: !!g.metal, engine: useGpu() ? 'vulkan' : g.metal ? 'metal' : 'cpu' } : null }; };
   function status() {
     const have = installed(); return { available, reason: available ? null : cfg.serverless ? 'SERVERLESS' : !ASSET ? 'PLATFORM' : 'LOCAL_TOOLS_OFF', hardware: hardware(), engine: !!exe(), installing: job,
-      models: LADDER.map((m) => ({ id: m.id, size: m.size, gb: m.gb, needGb: m.needGb, installed: have.includes(m) })), running: srv ? { model: srv.model.id, draft: srv.draft ? srv.draft.id : null, ctx: srv.ctx } : null };
+      models: LADDER.map((m) => ({ id: m.id, size: m.size, name: m.name, newest: !!m.newest, gb: m.gb, needGb: m.needGb, installed: have.includes(m) })), running: srv ? { model: srv.model.id, draft: srv.draft ? srv.draft.id : null, ctx: srv.ctx, gpu: srv.gpu } : null, gettingGpuEngine: !!(gpuJob && !gpuJob.done) };
   }
 
   async function download(url, file, onBytes) {
@@ -74,10 +105,7 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
     job = { size, phase: 'engine', done: 0, total: 0, error: null };
     (async () => {
       fs.mkdirSync(modelDir, { recursive: true });
-      if (!exe()) { const a = path.join(dir, 'llama.' + (ASSET.endsWith('.zip') ? 'zip' : 'tar.gz')); await download(`https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-${ASSET}`, a, (n) => { job.done = n; });
-        fs.rmSync(binDir, { recursive: true, force: true }); fs.mkdirSync(binDir, { recursive: true });
-        if (a.endsWith('.zip')) unzip(fs.readFileSync(a), binDir); else execFileSync('tar', ['-xzf', a, '-C', binDir]);
-        fs.rmSync(a, { force: true }); const x = exe(); if (!x) throw new Error('llama-server was not found in the download'); if (process.platform !== 'win32') fs.chmodSync(x, 0o755); }
+      if (!exe()) await getEngine((n) => { job.done = n; });
       job.phase = 'model'; job.total = Math.round(m.gb * 1e9); let base = 0;
       for (const f of m.files) { const out = path.join(modelDir, f); if (!fs.existsSync(out)) await download(`https://huggingface.co/${m.repo}/resolve/main/${f}`, out, (n) => { job.done = base + n; }); base += fs.statSync(out).size; }
       job.phase = 'ready'; job.done = job.total;
@@ -90,29 +118,36 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
   function choose(modelId, text) {
     const have = installed(); if (!have.length) throw new ProviderError('UNAVAILABLE', 'No local Qwen model is installed yet.', { httpStatus: 409 });
     if (modelId !== AUTO) { const m = have.find((x) => x.id === modelId); if (!m) throw new ProviderError('UNAVAILABLE', 'This size is not installed.', { httpStatus: 409 }); return m; }
-    const free = os.freemem() + (srv ? srv.model.gb * GB : 0); const fits = have.filter((x) => x.needGb * GB <= free + 0.5 * GB); const pool = fits.length ? fits : [have[0]];
-    const hard = text.length > 600 || /```|\b(refactor|debug|architecture|implement|optimi[sz]e|algorithm|bug|class|function)\b|اصلح|برمج|كود/i.test(text);
+    const g = useGpu() && detectGpu(); const free = os.freemem() + (srv ? srv.model.gb * GB : 0) + (g && g.vramMb ? g.vramMb * 1048576 * 0.85 : 0); const fits = have.filter((x) => x.needGb * GB <= free + 0.5 * GB); const pool = fits.length ? fits : [have[0]];
+    const hard = isHard(text);
     if (!hard && srv && pool.includes(srv.model)) return srv.model; // already loaded: no reload for small talk
     return hard ? pool[pool.length - 1] : pool[0];
   }
+  function isHard(text) { return text.length > 600 || /```|\b(refactor|debug|architecture|implement|optimi[sz]e|algorithm|bug|class|function|prove|why)\b|اصلح|برمج|كود|ليه|اشرح/i.test(text); }
   function stop() { if (srv) { try { srv.proc.kill(); } catch { /* gone */ } srv = null; } clearTimeout(idle); }
   async function ensure(m) {
     clearTimeout(idle); idle = setTimeout(stop, 10 * 60000); idle.unref && idle.unref();
     if (srv && srv.model === m) return srv; if (starting) { await starting.catch(() => {}); if (srv && srv.model === m) return srv; }
-    stop(); const x = exe(); if (!x) throw new ProviderError('UNAVAILABLE', 'The local engine is not installed.', { httpStatus: 409 });
+    stop();
+    // A GPU is here but only the CPU engine was downloaded (older install): use the CPU now, fetch the GPU engine (~30 MB) for next time.
+    if (useGpu() && !exe() && exeIn(cpuDir) && !gpuJob) { gpuJob = { done: false }; getEngine(() => {}).then(() => { gpuJob.done = true; }, () => { gpuJob = null; gpuBroken = true; }); }
+    const gpuX = useGpu() ? exe() : null; const x = gpuX || exeIn(cpuDir) || exe(); if (!x) throw new ProviderError('UNAVAILABLE', 'The local engine is not installed.', { httpStatus: 409 });
     starting = (async () => {
       const port = await freePort(); const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
       const spare = os.freemem() - m.gb * GB; const ctx = spare > 4 * GB ? 16384 : spare > 2 * GB ? 8192 : spare > GB ? 4096 : 2048;
-      const draft = m.gb >= 2 && installed().find((d) => d.size === '0.5B');
-      const args = ['-m', fileOf(m), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(Math.max(1, Math.min(cores - 1, 8))), '-np', '1', '-b', '512', '-ub', '256', '-ctk', 'q8_0', '--cache-reuse', '256', '--jinja', '-a', m.id];
+      const draft = m.gb >= 2 && m.family === 'coder' && installed().find((d) => d.size === '0.5B'); // drafts must share the model family's vocabulary
+      const args = ['-m', fileOf(m), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(Math.max(1, Math.min(cores - 1, 8))), '-np', '1', '-b', '512', '-ub', '256', '-fa', 'on', '-ctk', process.env.MAXMIND_KV_K || 'q8_0', '-ctv', process.env.MAXMIND_KV_V || 'q4_0', '--cache-reuse', '256', '--jinja', '-a', m.id];
       if (draft) args.push('-md', fileOf(draft), '--draft-max', '8', '--draft-min', '1');
+      const onGpu = !!gpuX || !!(detectGpu() && detectGpu().metal); if (gpuX) args.push('-fit', 'on', '-lm', 'none'); // on the card: read the file once into card memory instead of keeping it mapped in RAM else if (!onGpu) args.push('-ngl', '0');
       const proc = spawn(x, args, { cwd: path.dirname(x), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); let tail = '';
       proc.stderr.on('data', (d) => { tail = (tail + d).slice(-2000); }); proc.on('exit', () => { if (srv && srv.proc === proc) srv = null; });
       for (let i = 0; i < 600; i++) { if (proc.exitCode !== null) throw new ProviderError('UNAVAILABLE', 'The local engine stopped: ' + tail.split('\n').filter(Boolean).slice(-2).join(' '), { httpStatus: 503 });
-        try { const r = await fetchImpl(`http://127.0.0.1:${port}/health`); if (r.ok) { srv = { proc, port, model: m, draft: draft || null, ctx }; return srv; } } catch { /* loading */ } await new Promise((r) => setTimeout(r, 200)); }
+        try { const r = await fetchImpl(`http://127.0.0.1:${port}/health`); if (r.ok) { srv = { proc, port, model: m, draft: draft || null, ctx, gpu: onGpu ? (detectGpu() || {}).name || 'GPU' : null }; return srv; } } catch { /* loading */ } await new Promise((r) => setTimeout(r, 200)); }
       proc.kill(); throw new ProviderError('TIMEOUT', 'The local model took too long to load.', { httpStatus: 504 });
     })();
-    try { return await starting; } finally { starting = null; }
+    try { return await starting; }
+    catch (e) { if (!useGpu() || gpuBroken) throw e; gpuBroken = true; starting = null; return ensure(m); } // the graphics card would not start it: run on the CPU from now on
+    finally { starting = null; }
   }
 
   // ---- provider adapter (OpenAI-style API of llama-server)
@@ -122,7 +157,7 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
   const FREE = { inputPer1M: 0, outputPer1M: 0, cachedInputPer1M: null, imagePerUnit: null, source: 'local (free, offline)' };
   async function listModels(c) {
     checkKey(c); const have = installed(); const one = (id, name) => ({ modelId: id, name, kind: 'chat', kindSource: 'local', owner: 'qwen', capabilities: CAPS, contextWindow: 32768, inputModalities: ['text'], outputModalities: ['text'], pricing: FREE });
-    return [...(have.length ? [one(AUTO, 'Qwen2.5-Coder · Auto (adaptive, offline)')] : []), ...have.map((m) => one(m.id, `Qwen2.5-Coder ${m.size} · offline`))];
+    return [...(have.length ? [one(AUTO, 'Qwen · Auto (adaptive, offline)')] : []), ...have.map((m) => one(m.id, `${m.name} · offline`))];
   }
   async function streamChat(c, req, onDelta) {
     checkKey(c); const msgs = [...(req.system ? [{ role: 'system', content: req.system }] : []), ...req.messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: flat(m) }))];
@@ -130,7 +165,7 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
     if (/^Reply with the single word/.test(last)) { if (!installed().length) throw new ProviderError('UNAVAILABLE', 'Not installed', { httpStatus: 409 }); onDelta && onDelta('ok'); return { content: 'ok', finishReason: 'stop', usage: { input: 1, output: 1, total: 2 } }; }
     const m = choose(req.model, last); const s = await ensure(m);
     const r = await fetchImpl(`http://127.0.0.1:${s.port}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: req.signal,
-      body: JSON.stringify({ messages: msgs, stream: true, max_tokens: Math.min(req.maxTokens || 4096, s.ctx), temperature: req.temperature ?? 0.4, cache_prompt: true, stream_options: { include_usage: true } }) });
+      body: JSON.stringify({ messages: msgs, stream: true, max_tokens: Math.min(req.maxTokens || 4096, s.ctx), temperature: req.temperature ?? (m.family === 'qwen3' ? 0.6 : 0.4), cache_prompt: true, stream_options: { include_usage: true }, ...(m.family === 'qwen3' ? { chat_template_kwargs: { enable_thinking: isHard(last) } } : {}) }) });
     if (!r.ok) throw new ProviderError(r.status === 400 ? 'BAD_REQUEST' : 'UNAVAILABLE', (await r.text()).slice(0, 300), { httpStatus: r.status });
     let content = '', finish = 'stop', usage = null, buf = ''; const dec = new TextDecoder();
     for await (const ch of r.body) { buf += dec.decode(ch, { stream: true }); let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line.startsWith('data:')) continue; const d = line.slice(5).trim(); if (d === '[DONE]') continue;
@@ -144,7 +179,7 @@ function createLocalLLM({ cfg, fetchImpl = fetch }) {
     healthCheck: async (c, modelId) => { const t0 = Date.now(); try { checkKey(c); const ok = modelId === AUTO ? installed().length > 0 : installed().some((m) => m.id === modelId); return ok ? { state: 'HEALTHY', latencyMs: Date.now() - t0, httpStatus: 200, error: null } : { state: 'UNAVAILABLE', latencyMs: 0, httpStatus: 409, error: 'Not installed' }; } catch (e) { return { state: 'AUTH_FAILED', latencyMs: 0, httpStatus: 401, error: e.message }; } },
     getCapabilities: async () => ({ source: 'local' })
   };
-  const providerDef = { id: 'qwen-local', name: 'Qwen2.5-Coder (offline on this computer)', website: 'https://github.com/QwenLM/Qwen2.5-Coder', apiBaseUrl: 'http://127.0.0.1', documentationUrl: null, apiKeyUrl: null,
+  const providerDef = { id: 'qwen-local', name: 'Qwen (offline on this computer)', website: 'https://github.com/QwenLM/Qwen2.5-Coder', apiBaseUrl: 'http://127.0.0.1', documentationUrl: null, apiKeyUrl: null,
     adapter: 'qwen-local', authenticationMethod: 'local', classification: 'FREE', tags: ['local', 'offline'], keyPatterns: [`^${KEY}$`], hintPriority: 9, modelDiscoveryMethod: 'local files' };
   return { status, install, remove, stop, adapter, providerDef, KEY, AUTO, LADDER, available, _choose: choose };
 }
