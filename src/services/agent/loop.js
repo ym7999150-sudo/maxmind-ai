@@ -12,6 +12,7 @@ const { isCut, joinCut, CONTINUE } = require('./output');
  */
 const DOC = {
   list_files: 'List project files. No args.', read_file: 'Args: path, [start], [end] (line numbers).', search: 'Find text in project files. Args: query.',
+  update_plan: 'Show the user your step-by-step plan and keep it current as you work. Args: steps (one step per line, starting with [ ] to do, [~] doing now, or [x] done).',
   write_file: 'Create or overwrite a whole file. Args: path, content.',
   make_file: 'Create a Word (.docx), Excel (.xlsx) or PDF (.pdf) document. Args: path (ending in .docx, .xlsx or .pdf), content (Markdown: headings, paragraphs, lists, tables; for .xlsx put the data in Markdown tables, a "## Name" line before a table names its sheet, or give CSV), title (optional).', edit_file: 'Replace one exact snippet. Args: path, find (must match exactly once), replace.', delete_file: 'Args: path.',
   use_skill: 'Load the full text of a saved skill. Args: name.', save_skill: 'Save a reusable skill you learned. Args: name, description, content.', remember: 'Store a lasting fact about the user. Args: fact.',
@@ -84,15 +85,24 @@ function fit(msgs, budget) {
 
 async function runAgent(o) {
   const { call, ws, owned, history, save, emit, approve, signal, store, plugins = [], maxSteps = 80, deadline = Infinity, maxOutput, contextWindow } = o;
-  const names = Object.keys(DOC).filter((n) => n === 'computer' ? o.computer && ws.root && computer.available : !LOCAL.includes(n) || ws.root);
+  const READ_ONLY = ['list_files', 'read_file', 'search', 'use_skill', 'update_plan', 'remember'];
+  const names = Object.keys(DOC).filter((n) => n === 'computer' ? o.computer && ws.root && computer.available : !LOCAL.includes(n) || ws.root).filter((n) => o.mode !== 'plan' || READ_ONLY.includes(n));
   const needs = (n) => { if (o.mode === 'auto') return false; if (WRITE.includes(n)) return !owned && (o.mode === 'ask' || n === 'delete_file'); return LOCAL.includes(n) || n === 'computer' || n.includes('__'); };
   const budget = Math.min(Math.floor((contextWindow || 128000) * 0.55), 90000); const total = { input: 0, output: 0, cached: 0 }; let last = '';
   const msgs = history.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
   const stopped = () => new ProviderError('ABORTED', 'Aborted'); const check = () => { if (signal.aborted) throw stopped(); };
 
+  /** What a file held before a change, so the user can see the diff and undo it. */
+  const before = async (p) => { try { const b = await ws.raw(p); return b.length > 300000 || b.subarray(0, 4096).includes(0) ? { binary: true } : { text: b.toString('utf8') }; } catch { return { text: null }; } };
+  const changed = async (p, b) => { const a = await before(p); emit('change', { path: p, before: b.binary ? null : b.text, after: a.binary ? null : a.text, binary: !!(a.binary || b.binary), created: b.text === null && !b.binary, deleted: a.text === null && !a.binary }); };
   async function exec({ name, args: a }) {
     const req = (k) => { if (a[k] === undefined) throw new Error(`Missing arg "${k}"`); return a[k]; };
+    if (['write_file', 'edit_file', 'delete_file', 'make_file'].includes(name) && a.path) { const b = await before(a.path); const r = await exec2({ name, args: a }, req); await changed(a.path, b).catch(() => {}); return r; }
+    return exec2({ name, args: a }, req);
+  }
+  async function exec2({ name, args: a }, req) {
     switch (name) {
+      case 'update_plan': { const items = String(req('steps')).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^[-*\d.)\s]*\[( |x|X|~|-)\]\s*(.+)$/); return m ? { text: m[2], status: m[1] === ' ' ? 'todo' : /[xX]/.test(m[1]) ? 'done' : 'doing' } : { text: l.replace(/^[-*\d.)\s]+/, ''), status: 'todo' }; }).slice(0, 30); emit('plan', { items }); return 'Plan shown to the user.'; }
       case 'list_files': { const l = await ws.list(); return l.length ? l.map((f) => `${f.path} (${f.size})`).join('\n') : '(empty project)'; }
       case 'read_file': { const L = (await ws.read(req('path'))).split('\n'); const s = Math.max(1, +a.start || 1), e = Math.min(L.length, +a.end || s + 1499); return L.slice(s - 1, e).join('\n').slice(0, 80000) + (e < L.length ? `\n[lines ${s}-${e} of ${L.length}]` : ''); }
       case 'search': { const q = req('query').toLowerCase(); const hits = []; for (const f of await ws.list()) { if (hits.length >= 80 || f.size > 500000) continue; let t; try { t = await ws.read(f.path); } catch { continue; } t.split('\n').forEach((l, i) => { if (hits.length < 80 && l.toLowerCase().includes(q)) hits.push(`${f.path}:${i + 1}: ${l.trim().slice(0, 200)}`); }); } return hits.join('\n') || 'No matches.'; }
@@ -119,7 +129,7 @@ async function runAgent(o) {
 
   for (let step = 0; step < maxSteps; step++) {
     check(); if (Date.now() > deadline) return { text: last, usage: total, paused: true };
-    const sys = system({ ws, names, plugins, ...(await store.context()) });
+    const sys = system({ ws, names, plugins, ...(await store.context()) }) + (o.mode === 'plan' ? '\n\nBLUEPRINT MODE: change nothing. Read and search what you need, then reply with a clear numbered plan (what you will change, in which files, and how you will check it). Also show it with update_plan. Wait for the user to approve it.' : '\n\nFor work with several steps, call update_plan first with all the steps, then again as each one starts and finishes.');
     for (const m of msgs.filter((x) => Array.isArray(x.content)).slice(0, -2)) m.content = m.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') + '\n[older screenshot removed]';
     emit('step', { n: step + 1 });
     let text = ''; const base = fit(msgs, budget);
@@ -138,7 +148,10 @@ async function runAgent(o) {
     for (const c of calls) {
       check(); const id = o.newId(), a = c.args; const brief = String(a.path || a.command || a.query || a.name || a.fact || [a.action, a.x && `${a.x},${a.y}`, a.text || a.keys].filter(Boolean).join(' ') || a.json || '').slice(0, 300);
       let ok = true, res;
-      if (needs(c.name)) { const v = await approve({ id, name: c.name, args: a, brief }); check(); if (v !== true) { ok = false; res = 'The user declined this action' + (typeof v === 'string' && v ? `: ${v}` : '. Do not retry it; ask or choose another way.'); } }
+      // only the tools offered in this mode may run (Blueprint mode offers read-only ones)
+      const offered = c.name.includes('__') ? o.mode !== 'plan' && plugins.some((p) => p.full === c.name) : names.includes(c.name);
+      if (!offered) { ok = false; res = o.mode === 'plan' ? 'ERROR: Blueprint mode: nothing may be changed yet. Reply with your numbered plan and wait for the user to approve it.' : `ERROR: Unknown tool "${c.name}" (not available here).`; }
+      else if (needs(c.name)) { const v = await approve({ id, name: c.name, args: a, brief }); check(); if (v !== true) { ok = false; res = 'The user declined this action' + (typeof v === 'string' && v ? `: ${v}` : '. Do not retry it; ask or choose another way.'); } }
       emit('tool', { id, name: c.name, brief });
       if (ok) { try { res = await exec(c); } catch (e) { if (signal.aborted) throw stopped(); ok = false; res = 'ERROR: ' + e.message; } }
       const t = typeof res === 'string' ? res : res.text; if (res && res.image) images.push(res.image);

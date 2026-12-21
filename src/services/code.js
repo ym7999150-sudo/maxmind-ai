@@ -5,7 +5,7 @@ const { analyzeTask, scoreCandidates } = require('@maxmind-ai/router');
 const { dbWorkspace, dirWorkspace } = require('./agent/workspace'); const { runAgent } = require('./agent/loop'); const { zip } = require('./agent/zip');
 const mcp = require('./agent/mcp'); const { run, WIN } = require('./agent/shell'); const computer = require('./agent/computer');
 const { getSettings } = require('./settings'); const { audit } = require('./audit');
-const MODES = ['ask', 'edits', 'auto'];
+const MODES = ['plan', 'ask', 'edits', 'auto'];
 
 /** API Code: coding projects driven by the user's own API models. Device tools exist only in the local version. */
 function createCode(ctx) {

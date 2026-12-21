@@ -49,6 +49,9 @@ function mountCode(api, { code, skills, github, localLLM, engines, connections, 
   c.patch('/projects/:id', wrap(async (req, res) => res.json(await code.update(req.userId, req.params.id, { title: str(req.body.title, 80) }))));
   c.delete('/projects/:id', wrap(async (req, res) => res.json(await code.remove(req.userId, req.params.id))));
   c.get('/projects/:id/files', wrap(async (req, res) => res.json({ files: await (await ws(req)).list() })));
+  c.delete('/projects/:id/file', wrap(async (req, res) => { await (await ws(req)).remove(str(req.query.path, 400)); res.json({ ok: true }); }));
+  /** Console: a command typed by the user, run in the project folder on this computer (like a terminal). */
+  c.post('/projects/:id/console', loopback, wrap(async (req, res) => { const w = await ws(req); if (!w.root) return res.status(400).json({ error: { code: 'NO_FOLDER', message: 'The console works in a folder project on this computer.' } }); const cmd = str(req.body.command, 4000).trim(); if (!cmd) return res.json({ output: '', code: 0 }); const r = await require('../services/agent/shell').run(cmd, { cwd: w.root, timeoutMs: 120000 }); res.json(r); }));
   c.get('/projects/:id/raw', wrap(async (req, res) => { const p = str(req.query.path, 400); const b = await (await ws(req)).raw(p); res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(p.split('/').pop())}`); res.send(b); }));
   c.get('/projects/:id/file', wrap(async (req, res) => res.json({ content: await (await ws(req)).read(str(req.query.path, 400)) })));
   c.put('/projects/:id/file', wrap(async (req, res) => { if (typeof req.body.content !== 'string') throw new MaxMindError('BAD_REQUEST', 'content required', { status: 400 }); await (await ws(req)).write(str(req.body.path, 400), req.body.content); res.json({ ok: true }); }));

@@ -106,3 +106,16 @@ test('office: Word and Excel files from Markdown open as Office zips; cloud proj
   const ws = dbWorkspace(db, 'p1'); await ws.write('out/report.docx', docx);
   assert.deepEqual(await ws.raw('out/report.docx'), docx); await assert.rejects(ws.read('out/report.docx'), /Binary/);
 });
+
+test('Blueprint mode runs read-only tools only; steps and changes reach the screen', async () => {
+  const { runAgent } = require('../src/services/agent/loop'); const { dbWorkspace } = require('../src/services/agent/workspace');
+  const rows = new Map(); const db = { run: async (_s, _p, path, c) => { rows.set(path, c); return { changes: 1 }; }, get: async (_s, _p, path) => (rows.has(path) ? { content: rows.get(path) } : null), all: async () => [...rows.keys()].map((path) => ({ path, size: 1 })) };
+  const ws = dbWorkspace(db, 'p'); const events = []; let n = 0;
+  const reply = (mode) => async () => ({ content: n++ === 0 ? '<tool name="update_plan"><arg name="steps">[x] look\n[~] write\n[ ] test</arg></tool><tool name="write_file"><arg name="path">a.txt</arg><arg name="content">hi</arg></tool>' : 'Done.', usage: { input: 1, output: 1 } });
+  const base = { ws, owned: true, history: [{ role: 'user', content: 'go' }], save: async () => {}, emit: (e, d) => events.push([e, d]), approve: async () => true, signal: new AbortController().signal, store: { context: async () => ({ skills: [], memories: [], notes: '' }) }, newId: () => String(Math.random()) };
+  await runAgent({ ...base, call: reply('plan'), mode: 'plan' });
+  assert.equal(rows.has('a.txt'), false); assert.ok(events.some(([e, d]) => e === 'plan' && d.items.length === 3 && d.items[1].status === 'doing'));
+  assert.ok(events.some(([e, d]) => e === 'tool_done' && d.name === 'write_file' && !d.ok && /Blueprint/.test(d.output)));
+  n = 0; events.length = 0; await runAgent({ ...base, call: reply('edits'), mode: 'edits' });
+  assert.equal(rows.get('a.txt'), 'hi'); assert.ok(events.some(([e, d]) => e === 'change' && d.path === 'a.txt' && d.created && d.after === 'hi'));
+});
