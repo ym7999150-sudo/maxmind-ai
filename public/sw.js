@@ -1,6 +1,6 @@
 /* MAXMIND AI service worker: installable app shell. Never caches /api/* (private, live data). */
-const CACHE = 'mm-shell-v4.2.1';
-const SHELL = ['/', '/index.html', '/css/app.css', '/js/main.js', '/js/core.js', '/js/i18n.js', '/js/icons.js', '/brand/logo.svg', '/favicon.svg', '/manifest.webmanifest'];
+const CACHE = 'mm-shell-v4.3.0';
+const SHELL = ['/', '/index.html', '/css/app.css', '/js/main.js', '/js/core.js', '/js/i18n.js', '/js/icons.js', '/js/onboard.js', '/brand/logo.svg', '/favicon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

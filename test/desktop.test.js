@@ -60,7 +60,7 @@ test('local Qwen: status, ladder, and Auto picks a small size for small talk and
   assert.deepEqual(s.models.map((m) => m.size), ['0.5B', '1.5B', '3B', '7B']); assert.ok(s.hardware.totalGb > 0); assert.equal(s.models.some((m) => m.installed), false);
   assert.throws(() => l._choose(l.AUTO, 'hi'), /No local Qwen/);
   const md = path.join(home, 'data', 'local-llm', 'models'); fs.mkdirSync(md, { recursive: true }); for (const f of ['qwen2.5-coder-0.5b-instruct-q4_k_m.gguf', 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf']) fs.writeFileSync(path.join(md, f), 'x');
-  assert.equal(l._choose(l.AUTO, 'hello, how are you?').size, '0.5B'); assert.equal(l._choose(l.AUTO, 'Please refactor this function:\n```js\nfunction a(){}\n```').size, os.freemem() > 2.5 * 1024 ** 3 ? '1.5B' : '0.5B');
+  assert.equal(l._choose(l.AUTO, 'hello, how are you?').size, '0.5B'); assert.equal(l._choose(l.AUTO, 'Please refactor this function:\n```js\nfunction a(){}\n```').size, os.freemem() + 0.5 * 1024 ** 3 >= 2 * 1024 ** 3 ? '1.5B' : '0.5B');
   const models = await l.adapter.listModels({ apiKey: 'qwen-local' }); assert.deepEqual(models.map((m) => m.modelId), ['qwen2.5-coder-auto', 'qwen2.5-coder-0.5b', 'qwen2.5-coder-1.5b']);
   await assert.rejects(l.adapter.listModels({ apiKey: 'nope' }), /qwen-local/); const app = await startApp({ LOCAL_TOOLS: '0' }); t.after(() => app.close()); const c = await readyClient(app.base);
   assert.equal((await c.get('/api/local')).json.available, false);
