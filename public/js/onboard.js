@@ -13,11 +13,11 @@ const KEYS = [['Google AI Studio', 'https://aistudio.google.com/apikey', 'ob.fre
 export async function hasModel() {
   try { const { connections } = await GET('/connections'); return connections.some((c) => c.stats && c.stats.enabled > 0); } catch { return true; }
 }
-/** Opens the guide when there is no working model, or this browser has not finished it yet. */
+/** Opens the guide the first time, until it is finished or skipped (Skip is remembered; it can be opened again from the menu). */
 export async function maybeOnboard() {
-  if (state.mockMode || document.querySelector('.ob')) return;
-  const ok = await hasModel(); if (ok && localStorage.getItem(DONE)) return;
-  openTour({ forced: true });
+  if (state.mockMode || document.querySelector('.ob') || localStorage.getItem(DONE)) return;
+  if (await hasModel() && localStorage.getItem('mm_tour_seen')) return;
+  localStorage.setItem('mm_tour_seen', '1'); openTour({ forced: true });
 }
 
 /* ---------- pictures ---------- */
@@ -58,14 +58,15 @@ export function openTour({ forced = false } = {}) {
   const pic = h('div', { class: 'ob-pic' }), txt = h('div', { class: 'ob-txt' }), bar = h('i'), count = h('span', { class: 'ob-count' });
   const back = h('button', { class: 'btn', onclick: () => move(-1) }, icon('arrowLeft', { size: 15 }), t('ob.back'));
   const next = h('button', { class: 'btn primary', onclick: () => move(1) });
-  const close = forced ? null : h('button', { class: 'btn ghost icon sm ob-x', 'aria-label': t('common.close'), onclick: () => root.remove() }, icon('x', { size: 16 }));
-  const card = h('div', { class: 'ob-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('ob.title') }, close, h('div', { class: 'ob-top' }, h('b', null, t('ob.title')), count), h('div', { class: 'ob-prog' }, bar), pic, txt, h('div', { class: 'ob-foot' }, back, h('span', { class: 'grow' }), next));
+  const finish = (how) => { localStorage.setItem(DONE, how); root.classList.add('out'); setTimeout(() => root.remove(), 320); };
+  const close = h('button', { class: 'btn ghost sm ob-skip', type: 'button', onclick: () => finish(st.connected ? '1' : 'skipped') }, t('ob.skip'), icon('arrowRight', { size: 14 }));
+  const card = h('div', { class: 'ob-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('ob.title') }, h('div', { class: 'ob-top' }, h('b', null, t('ob.title')), count, close), h('div', { class: 'ob-prog' }, bar), pic, txt, h('div', { class: 'ob-foot' }, back, h('span', { class: 'grow' }), next));
   const root = h('div', { class: 'ob' }, card); document.body.append(root);
-  root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName !== 'INPUT' && !next.disabled) move(1); if (e.key === 'Escape' && forced) e.stopPropagation(); });
+  root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName !== 'INPUT' && !next.disabled) move(1); if (e.key === 'Escape') finish(st.connected ? '1' : 'skipped'); });
 
   function move(d) {
     const list = steps(); const id = list[st.i];
-    if (d > 0 && id === 'done') { localStorage.setItem(DONE, '1'); root.classList.add('out'); setTimeout(() => root.remove(), 320); return; }
+    if (d > 0 && id === 'done') { finish('1'); return; }
     st.i = Math.max(0, Math.min(list.length - 1, st.i + d)); paint(d);
   }
   function setNext(enabled, label) { next.disabled = !enabled; clear(next).append(label || t('ob.next'), icon('arrowRight', { size: 15 })); }

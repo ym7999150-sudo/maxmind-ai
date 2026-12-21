@@ -100,3 +100,16 @@ test('voice: with no speech model, the server asks for the free offline engine (
   const r = await c.post('/api/voice/transcribe', { audioBase64: wav, mime: 'audio/wav', lang: 'ar' });
   if (st.available) { assert.equal(r.status, 409); assert.equal(r.json.error.code, 'STT_INSTALL'); } else assert.equal(r.status, 501);
 });
+
+test('voice: a Gemini Flash model turns audio into text (sent as inline audio), and Whisper files are named by their type', async (t) => {
+  let seen = null; const srv = http.createServer((q, s) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { seen = { url: q.url, body: b }; s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: ' مرحبا يا ماكسي ' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 5, totalTokenCount: 9 } })); }); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); t.after(() => srv.close());
+  const gemini = require('../packages/providers/src/adapters/gemini');
+  const r = await gemini.transcribe({ baseUrl: `http://127.0.0.1:${srv.address().port}/v1beta`, apiKey: 'k'.repeat(20), allowInsecureLocal: true }, { model: 'gemini-2.5-flash', audio: Buffer.from('RIFFxxxxWAVE'), mime: 'audio/wav', lang: 'ar' });
+  assert.equal(r.text, 'مرحبا يا ماكسي'); assert.match(seen.url, /gemini-2\.5-flash:generateContent/);
+  const part = JSON.parse(seen.body).contents[0].parts[0]; assert.equal(part.inlineData.mimeType, 'audio/wav'); assert.equal(Buffer.from(part.inlineData.data, 'base64').toString(), 'RIFFxxxxWAVE');
+  let name = null; const w = http.createServer((q, s) => { let b = ''; q.setEncoding('latin1'); q.on('data', (c) => (b += c)); q.on('end', () => { name = (b.match(/filename="([^"]+)"/) || [])[1]; s.setHeader('content-type', 'application/json'); s.end('{"text":"hi"}'); }); });
+  await new Promise((r2) => w.listen(0, '127.0.0.1', r2)); t.after(() => w.close());
+  const oa = require('../packages/providers/src/adapters/openai-compatible');
+  assert.equal((await oa.transcribe({ baseUrl: `http://127.0.0.1:${w.address().port}/v1`, apiKey: 'k'.repeat(20), allowInsecureLocal: true }, { model: 'whisper-large-v3', audio: Buffer.from('RIFF'), mime: 'audio/wav' })).text, 'hi'); assert.equal(name, 'audio.wav');
+});

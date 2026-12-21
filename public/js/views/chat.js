@@ -2,6 +2,7 @@ import { h, $, clear, state, GET, POST, PUT, PATCH, toast, errMsg, renderMarkdow
 import { t, getLang } from '../i18n.js';
 import { icon, brandMark } from '../icons.js';
 import { dictate, say, listening, stopListening, voiceLabel, cycleVoiceLang } from '../voice.js';
+import { openTour } from '../onboard.js';
 
 let msgs = [], busy = false, abortCtl = null, atts = [], listEl, scrollEl, inputEl, sendBtn, tokEl, toBottom, lastPayload = null, tts = null, stickBottom = true;
 let onChatsChanged = () => {}, onTitle = () => {};
@@ -252,7 +253,7 @@ async function run(payload) {
     const card = h('div', { class: 'msg assistant last' }, h('img', { class: 'msg-av', src: '/brand/logo.svg', alt: '' }), h('div', { class: 'msg-error' },
       h('div', { class: 'e-title' }, icon('alertCircle', { size: 17 }), err.code && t('err.' + err.code) !== 'err.' + err.code ? t('err.' + err.code) : (err.code || t('common.error'))), h('p', null, err.message),
       err.code === 'NO_COMPATIBLE_MODEL' ? h('p', { class: 'sm' }, t('err.hintModels')) : null, err.details && err.details.reasons ? h('p', { class: 'sm muted' }, err.details.reasons.join(', ')) : null,
-      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { card.remove(); run(lastPayload); } }, icon('refresh', { size: 15 }), t('chat.retry')), err.code === 'NO_COMPATIBLE_MODEL' ? h('button', { class: 'btn sm primary', onclick: (ev) => enableHealthy(ev.currentTarget, card) }, icon('bolt', { size: 15 }), t('chat.enableHealthy')) : null)));
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { card.remove(); run(lastPayload); } }, icon('refresh', { size: 15 }), t('chat.retry')), err.code === 'NO_COMPATIBLE_MODEL' ? h('button', { class: 'btn sm primary', onclick: (ev) => enableHealthy(ev.currentTarget, card) }, icon('bolt', { size: 15 }), t('chat.enableHealthy')) : null, err.code === 'NO_COMPATIBLE_MODEL' ? h('button', { class: 'btn sm', onclick: () => openTour() }, icon('plug', { size: 15 }), t('ob.connectModel')) : null)));
     box.append(card); scrollDown(true); if (state.chatId) onChatsChanged(); return;
   }
   if (state.chatId) { try { const c = await GET('/chats/' + state.chatId); msgs = c.messages; } catch { /* keep local */ } }

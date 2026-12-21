@@ -127,8 +127,10 @@ async function generateImage(c, { model, prompt, signal }) {
   if (!it) throw new ProviderError('INVALID_REQUEST', 'No image returned');
   return { b64: it.b64_json || null, url: it.url || null, usage: usageOf(data.usage) };
 }
-async function transcribe(c, { model, audio, mime, filename = 'audio.webm', signal }) {
-  const fd = new FormData(); fd.append('model', model); fd.append('file', new Blob([audio], { type: mime }), filename);
+async function transcribe(c, { model, audio, mime, filename, signal, lang }) {
+  // the service reads the format from the file name, so it must match the audio
+  if (!filename) filename = 'audio.' + ({ 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg' }[String(mime).split(';')[0]] || 'webm');
+  const fd = new FormData(); fd.append('model', model); if (lang === 'ar' || lang === 'en') fd.append('language', lang); fd.append('file', new Blob([audio], { type: mime }), filename);
   const h = { ...(c.apiKey ? { Authorization: `Bearer ${c.apiKey}` } : {}) };
   const { data } = await request(`${base(c)}/audio/transcriptions`, { method: 'POST', headers: h, body: fd, signal, ...opts(c, { retries: 1, timeoutMs: 120000 }) });
   return { text: data.text || '' };

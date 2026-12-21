@@ -11,28 +11,39 @@ const KEY = 'mm_pet', POS = 'mm_pet_x';
 const OWL = `
 <svg viewBox="0 0 120 124" class="maxi-svg" aria-hidden="true">
   <defs>
-    <linearGradient id="mxBody" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#8b7cf6"/><stop offset=".55" stop-color="#6d5ae6"/><stop offset="1" stop-color="#4c3fc2"/></linearGradient>
-    <linearGradient id="mxTuft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
-    <linearGradient id="mxWing" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b49d6"/><stop offset="1" stop-color="#3b2fa3"/></linearGradient>
-    <radialGradient id="mxShine" cx=".35" cy=".25" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="mxBody" cx=".34" cy=".26" r=".9"><stop offset="0" stop-color="#b3a6ff"/><stop offset=".38" stop-color="#8573f5"/><stop offset=".78" stop-color="#5b48d8"/><stop offset="1" stop-color="#3d2ca8"/></radialGradient>
+    <radialGradient id="mxFace" cx=".5" cy=".3" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e2dafe"/></radialGradient>
+    <radialGradient id="mxIris" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#7ff3ff"/><stop offset=".55" stop-color="#18b4d6"/><stop offset="1" stop-color="#0e5b78"/></radialGradient>
+    <linearGradient id="mxBeak" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+    <linearGradient id="mxWing" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a67ee"/><stop offset="1" stop-color="#3a2a9e"/></linearGradient>
+    <radialGradient id="mxBelly" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#f7f5ff"/><stop offset="1" stop-color="#d9d0fd"/></radialGradient>
+    <radialGradient id="mxShade" cx=".5" cy="1" r=".7"><stop offset="0" stop-color="#1e1166" stop-opacity=".45"/><stop offset="1" stop-color="#1e1166" stop-opacity="0"/></radialGradient>
+    <radialGradient id="mxGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a5f3fc" stop-opacity=".9"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
   </defs>
   <g class="mx-all">
-    <g class="mx-feet"><path d="M48 112 l-4 6 M48 112 l0 7 M48 112 l4 6 M72 112 l-4 6 M72 112 l0 7 M72 112 l4 6" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/></g>
-    <g class="mx-wing mx-wl"><ellipse cx="22" cy="74" rx="11" ry="24" fill="url(#mxWing)"/><path d="M16 66 q6 4 12 0 M16 76 q6 4 12 0 M17 86 q5 3 10 0" stroke="#8b7cf6" stroke-width="1.6" fill="none" opacity=".7"/></g>
-    <g class="mx-wing mx-wr"><ellipse cx="98" cy="74" rx="11" ry="24" fill="url(#mxWing)"/><path d="M92 66 q6 4 12 0 M92 76 q6 4 12 0 M93 86 q5 3 10 0" stroke="#8b7cf6" stroke-width="1.6" fill="none" opacity=".7"/></g>
+    <g class="mx-feet" fill="#f59e0b"><circle cx="46" cy="116.5" r="3.2"/><circle cx="51.5" cy="118" r="3.2"/><circle cx="57" cy="116.5" r="3.2"/><circle cx="63" cy="116.5" r="3.2"/><circle cx="68.5" cy="118" r="3.2"/><circle cx="74" cy="116.5" r="3.2"/></g>
     <g class="mx-body">
-      <path d="M30 36 L24 12 L46 28 Z" fill="url(#mxTuft)"/><path d="M90 36 L96 12 L74 28 Z" fill="url(#mxTuft)"/>
-      <ellipse cx="60" cy="70" rx="40" ry="44" fill="url(#mxBody)"/>
-      <ellipse cx="60" cy="70" rx="40" ry="44" fill="url(#mxShine)"/>
-      <ellipse cx="60" cy="86" rx="24" ry="24" fill="#ede9fe" opacity=".92"/>
-      <path d="M50 82 q5 4 10 0 q5 4 10 0 M46 92 q7 4 14 0 q7 4 14 0" stroke="#a78bfa" stroke-width="1.6" fill="none"/>
-      <path class="mx-m" d="M51 104 v-8 l4.5 5 l4.5 -5 v8" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
-      <circle cx="44" cy="57" r="17" fill="#f5f3ff"/><circle cx="76" cy="57" r="17" fill="#f5f3ff"/>
-      <g class="mx-eyes"><g class="mx-pupil"><circle cx="44" cy="58" r="8.5" fill="#1e1b4b"/><circle cx="76" cy="58" r="8.5" fill="#1e1b4b"/><circle cx="41" cy="54.5" r="3" fill="#fff"/><circle cx="73" cy="54.5" r="3" fill="#fff"/></g></g>
-      <g class="mx-lids"><ellipse cx="44" cy="57" rx="18" ry="18" fill="url(#mxBody)"/><ellipse cx="76" cy="57" rx="18" ry="18" fill="url(#mxBody)"/></g>
-      <path d="M60 66 l-6 5 l6 8 l6 -8 z" fill="#fbbf24"/><path d="M56 70 l4 3 l4 -3" stroke="#d97706" stroke-width="1.2" fill="none"/>
-      <circle cx="31" cy="72" r="5" fill="#f472b6" opacity=".45"/><circle cx="89" cy="72" r="5" fill="#f472b6" opacity=".45"/>
+      <path d="M60 18 C50 18 42 21 36.5 27 C31 19 23 13.5 17 11 C18.5 20 21 30 25.5 38.5 C20 48 18 60 18 72 C18 98 36 116 60 116 C84 116 102 98 102 72 C102 60 100 48 94.5 38.5 C99 30 101.5 20 103 11 C97 13.5 89 19 83.5 27 C78 21 70 18 60 18 Z" fill="url(#mxBody)" stroke="#2a1a8c" stroke-opacity=".35" stroke-width="1.4"/>
+      <path d="M60 18 C50 18 42 21 36.5 27 C31 19 23 13.5 17 11 C18.5 20 21 30 25.5 38.5 C20 48 18 60 18 72 C18 98 36 116 60 116 C84 116 102 98 102 72 C102 60 100 48 94.5 38.5 C99 30 101.5 20 103 11 C97 13.5 89 19 83.5 27 C78 21 70 18 60 18 Z" fill="url(#mxShade)"/>
+      <ellipse cx="42" cy="34" rx="15" ry="9" fill="#fff" opacity=".16" transform="rotate(-20 42 34)"/>
+      <ellipse cx="60" cy="93" rx="25" ry="21" fill="url(#mxBelly)"/>
+      <path d="M41 86 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 M45.5 95 q4.75 5 9.5 0 q4.75 5 9.5 0 q4.75 5 9.5 0 M50 104 q5 4.5 10 0 q5 4.5 10 0" fill="none" stroke="#b9a9fb" stroke-width="1.5" stroke-linecap="round" opacity=".85"/>
+      <path d="M60 42 C51 31 31 32 26.5 47 C22 63 33.5 76 47.5 76 C53.5 76 57.5 73 60 69.5 C62.5 73 66.5 76 72.5 76 C86.5 76 98 63 93.5 47 C89 32 69 31 60 42 Z" fill="url(#mxFace)"/>
+      <circle cx="44.5" cy="55" r="13" fill="#fff" stroke="#2e1065" stroke-opacity=".22" stroke-width="1.2"/><circle cx="75.5" cy="55" r="13" fill="#fff" stroke="#2e1065" stroke-opacity=".22" stroke-width="1.2"/>
+      <g class="mx-eyes"><g class="mx-pupil">
+        <circle cx="44.5" cy="56" r="9" fill="url(#mxIris)"/><circle cx="75.5" cy="56" r="9" fill="url(#mxIris)"/>
+        <circle cx="44.5" cy="56.5" r="4.6" fill="#0b1026"/><circle cx="75.5" cy="56.5" r="4.6" fill="#0b1026"/>
+        <circle cx="41.4" cy="52.6" r="2.7" fill="#fff"/><circle cx="72.4" cy="52.6" r="2.7" fill="#fff"/>
+        <circle cx="47.6" cy="59.6" r="1.2" fill="#fff" opacity=".85"/><circle cx="78.6" cy="59.6" r="1.2" fill="#fff" opacity=".85"/>
+      </g></g>
+      <g class="mx-lids"><ellipse cx="44.5" cy="55" rx="13.6" ry="13.6" fill="#8b7cf6"/><ellipse cx="75.5" cy="55" rx="13.6" ry="13.6" fill="#8b7cf6"/></g>
+      <path d="M35 41 Q44.5 37 54 41 M66 41 Q75.5 37 85 41" fill="none" stroke="#6d5ae6" stroke-width="1.8" stroke-linecap="round" opacity=".35"/>
+      <path d="M60 63 C56.2 63 55.4 66.8 57 70 L60 75.5 L63 70 C64.6 66.8 63.8 63 60 63 Z" fill="url(#mxBeak)" stroke="#c2410c" stroke-opacity=".35" stroke-width=".8"/>
+      <ellipse cx="32.5" cy="68" rx="5.5" ry="3.4" fill="#f472b6" opacity=".38"/><ellipse cx="87.5" cy="68" rx="5.5" ry="3.4" fill="#f472b6" opacity=".38"/>
+      <circle cx="60" cy="27" r="7" fill="url(#mxGlow)"/><path d="M60 21.5 L61.4 25.6 L65.5 27 L61.4 28.4 L60 32.5 L58.6 28.4 L54.5 27 L58.6 25.6 Z" fill="#ecfeff"/>
     </g>
+    <g class="mx-wing mx-wl"><path d="M22 64 C11 74 12.5 95 27 104 C31.5 95 33.5 82 31 70 C29 66 25.5 63.5 22 64 Z" fill="url(#mxWing)"/><path d="M18 80 q5 3 9 0 M19.5 89 q4.5 3 8.5 0" stroke="#a99bff" stroke-width="1.3" fill="none" opacity=".6" stroke-linecap="round"/></g>
+    <g class="mx-wing mx-wr"><path d="M98 64 C109 74 107.5 95 93 104 C88.5 95 86.5 82 89 70 C91 66 94.5 63.5 98 64 Z" fill="url(#mxWing)"/><path d="M102 80 q-5 3 -9 0 M100.5 89 q-4.5 3 -8.5 0" stroke="#a99bff" stroke-width="1.3" fill="none" opacity=".6" stroke-linecap="round"/></g>
   </g>
 </svg>`;
 const CHUTE = `

@@ -166,8 +166,8 @@ function buildRoutes(ctx) {
   api.post('/voice/transcribe', big, wrap(async (req, res) => {
     const audio = Buffer.from(String(req.body.audioBase64 || ''), 'base64'); if (!audio.length || audio.length > 20 * 1048576) bad('Invalid audio');
     const mime = str(req.body.mime, 60) || 'audio/wav'; const lang = str(req.body.lang, 5) || 'auto';
-    try { return res.json(await engine.transcribe(req.userId, { audio, mime })); }
-    catch (e) { if (e.code !== 'TRANSCRIBE_UNSUPPORTED' && e.code !== 'NO_COMPATIBLE_MODEL') throw e; if (!ctx.whisper.status().available) throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'No speech model is connected. Connect one (Groq and OpenAI have Whisper), or use the Windows or Linux app, which can recognize speech offline.', { status: 501 }); }
+    try { return res.json(await engine.transcribe(req.userId, { audio, mime, lang })); }
+    catch (e) { if (e.code !== 'TRANSCRIBE_UNSUPPORTED' && e.code !== 'NO_COMPATIBLE_MODEL') throw e; if (!ctx.whisper.status().available) throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'No speech model is connected. Add a free Google AI Studio (Gemini) or Groq key, or use the Windows or Linux app, which recognizes speech offline.', { status: 501 }); }
     res.json(await ctx.whisper.transcribe(audio, lang));
   }));
   api.get('/voice/local', wrap(async (req, res) => res.json(ctx.whisper.status())));

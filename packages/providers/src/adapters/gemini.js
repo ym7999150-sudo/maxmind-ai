@@ -29,7 +29,7 @@ const validateKey = async (c) => { const models = await listModels(c); return { 
 
 function payload(req) {
   const contents = req.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user',
-    parts: typeof m.content === 'string' ? [{ text: m.content }] : m.content.map((p) => p.type === 'image' ? { inlineData: { mimeType: p.mime, data: p.data } } : { text: p.text }) }));
+    parts: typeof m.content === 'string' ? [{ text: m.content }] : m.content.map((p) => p.type === 'image' || p.type === 'audio' ? { inlineData: { mimeType: p.mime, data: p.data } } : { text: p.text }) }));
   const b = { contents, generationConfig: {} };
   if (req.maxTokens) b.generationConfig.maxOutputTokens = req.maxTokens;
   if (req.temperature != null) b.generationConfig.temperature = req.temperature;
@@ -63,6 +63,13 @@ async function countTokens(c, { model, text }) {
 }
 const healthCheck = (c, modelId) => timedHealth(() => chat(c, { model: modelId, messages: [{ role: 'user', content: 'Reply with the single word: ok' }], maxTokens: 16, retries: 1, timeoutMs: 25000 }));
 
-module.exports = { id: 'gemini', validateKey, listModels, healthCheck, chat, streamChat, countTokens, extractModel,
+/** Speech to text with an ordinary Gemini chat model: it hears audio. Used when no Whisper model is connected (the free AI Studio key is enough). */
+async function transcribe(c, { model, audio, mime, lang }) {
+  const ask = 'Transcribe this recording word for word, in the language that is spoken' + (lang === 'ar' ? ' (most likely Arabic, possibly Egyptian dialect)' : lang === 'en' ? ' (most likely English)' : '') + '. Reply with the transcript only: no quotes, no notes. If nobody speaks, reply with nothing.';
+  const r = await chat(c, { model, messages: [{ role: 'user', content: [{ type: 'audio', mime: mime || 'audio/wav', data: Buffer.from(audio).toString('base64') }, { type: 'text', text: ask }] }], maxTokens: 2048, temperature: 0, retries: 1, timeoutMs: 60000 });
+  return { text: String(r.content || '').trim() };
+}
+
+module.exports = { id: 'gemini', transcribe, validateKey, listModels, healthCheck, chat, streamChat, countTokens, extractModel,
   getCapabilities: async () => ({ source: 'GET /models supportedGenerationMethods' }),
-  generateImage: async () => UNSUPPORTED, transcribe: async () => UNSUPPORTED, embed: async () => UNSUPPORTED, getUsage: async () => UNSUPPORTED };
+  generateImage: async () => UNSUPPORTED, embed: async () => UNSUPPORTED, getUsage: async () => UNSUPPORTED };

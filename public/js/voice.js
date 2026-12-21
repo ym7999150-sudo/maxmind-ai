@@ -29,10 +29,10 @@ export function dictate(onText, onState) {
   navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
     const chunks = []; const mr = new MediaRecorder(stream); mr.ondataavailable = (e) => chunks.push(e.data); cur = { stop: () => mr.state !== 'inactive' && mr.stop() }; onState(true);
     // stops by itself after 1.6 s of silence
-    const ac = new AudioContext(); const an = ac.createAnalyser(); ac.createMediaStreamSource(stream).connect(an); const buf = new Uint8Array(an.fftSize); let quiet = 0, spoke = false;
-    const tick = setInterval(() => { an.getByteTimeDomainData(buf); const lvl = Math.max(...buf.map((v) => Math.abs(v - 128))); if (lvl > 10) { spoke = true; quiet = 0; } else if (spoke && (quiet += 100) > 1600) cur && cur.stop(); }, 100);
+    const ac = new AudioContext(); const an = ac.createAnalyser(); ac.createMediaStreamSource(stream).connect(an); const buf = new Uint8Array(an.fftSize); let quiet = 0, spoke = false, total = 0;
+    const tick = setInterval(() => { an.getByteTimeDomainData(buf); const lvl = Math.max(...buf.map((v) => Math.abs(v - 128))); if (lvl > 6) { spoke = true; quiet = 0; } else if (spoke && (quiet += 100) > 1600) cur && cur.stop(); if ((total += 100) >= 60000) cur && cur.stop(); }, 100); // one minute at most per recording
     mr.onstop = async () => { clearInterval(tick); ac.close(); stream.getTracks().forEach((x) => x.stop()); done(); const blob = new Blob(chunks, { type: mr.mimeType });
-      if (!spoke) return onText('');
+      if (!spoke) { toast(t('voice.noSpeech'), 'info'); return onText(''); }
       try { const wav = await toWav(blob); const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(wav); }); onText(await transcribe(b64)); } catch (e) { toast(errMsg(e), 'err'); onText(''); } };
     mr.start(250);
   }).catch(() => toast(t('voice.denied'), 'err'));
@@ -47,7 +47,7 @@ export function say(text) {
 }
 
 /** Any recording → 16 kHz mono 16-bit WAV, done in the page (no converter needed on the server). */
-async function toWav(blob) {
+export async function toWav(blob) {
   const ac = new (window.AudioContext || window.webkitAudioContext)(); const dec = await ac.decodeAudioData(await blob.arrayBuffer()); ac.close();
   const oc = new OfflineAudioContext(1, Math.max(1, Math.ceil(dec.duration * 16000)), 16000); const src = oc.createBufferSource(); src.buffer = dec; src.connect(oc.destination); src.start();
   const d = (await oc.startRendering()).getChannelData(0); const b = new ArrayBuffer(44 + d.length * 2); const v = new DataView(b); const w = (o, x) => [...x].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));

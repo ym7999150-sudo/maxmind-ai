@@ -341,12 +341,15 @@ function createEngine(ctx) {
     if (out.b64) { const id = await files.saveGeneratedImage(userId, chatId, Buffer.from(out.b64, 'base64')); return { attachmentId: id, model: label(cand) }; }
     return { url: out.url, model: label(cand) };
   }
-  async function transcribe(userId, { audio, mime }) {
-    const cands = (await connections.loadCandidates(userId)).filter((c) => c.profile.enabled && c.connectionStatus === 'VALID' && /whisper|transcri/i.test(c.modelId));
+  async function transcribe(userId, { audio, mime, lang }) {
+    const all = (await connections.loadCandidates(userId)).filter((c) => c.profile.enabled && c.connectionStatus === 'VALID');
+    let cands = all.filter((c) => /whisper|transcri/i.test(c.modelId));
+    // No Whisper: a Gemini Flash chat model can listen too (the free AI Studio key has it).
+    if (!cands.length) cands = all.filter((c) => /gemini/i.test(c.modelId) && /flash/i.test(c.modelId) && !/image|tts|embed|live|native-audio|dialog|thinking/i.test(c.modelId)).sort((a, b) => (/lite/i.test(a.modelId) - /lite/i.test(b.modelId)) || b.modelId.localeCompare(a.modelId, 'en', { numeric: true }));
     if (!cands.length) throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'No enabled transcription model (e.g. whisper) is connected. Use browser speech recognition instead.', { status: 501 });
     const cand = cands[0]; const def = await connections.defFor(userId, cand.providerId); const adapter = getAdapter(def);
     if (!adapter.transcribe) throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'Adapter does not implement transcription.', { status: 501 });
-    const r = await adapter.transcribe(connections.connOf(def, await connections.credential(cand.connectionId)), { model: cand.modelId, audio, mime });
+    const r = await adapter.transcribe(connections.connOf(def, await connections.credential(cand.connectionId)), { model: cand.modelId, audio, mime, lang });
     if (!r || r.status === 'UNSUPPORTED') throw new MaxMindError('TRANSCRIBE_UNSUPPORTED', 'Provider does not support transcription.', { status: 501 });
     return { text: r.text, model: label(cand) };
   }
